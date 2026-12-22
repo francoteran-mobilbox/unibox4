@@ -1,7 +1,10 @@
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
+import { environment } from '../../../../environments/environment';
 import { InboxService } from './inbox.service';
+
+const API_BASE_TAREAS = `${environment.apiBaseUrl}/gestorDocumental/rest-gestor/tareas`;
 
 describe('InboxService', () => {
   let service: InboxService;
@@ -26,7 +29,7 @@ describe('InboxService', () => {
     expect(service.recibidas.isLoading()).toBeTrue();
 
     const req = httpMock.expectOne(
-      'http://capacitacion4.mobilbox.mobi/gestorDocumental/rest-gestor/tareas/obtenerActividadesPorIdUsuario/SoporteMovilgo/recibidas/0/10',
+      `${API_BASE_TAREAS}/obtenerActividadesPorIdUsuario/SoporteMovilgo/recibidas/0/10`,
     );
     expect(req.request.method).toBe('GET');
 
@@ -77,7 +80,7 @@ describe('InboxService', () => {
     service.enviadas.cargar();
 
     const req = httpMock.expectOne(
-      'http://capacitacion4.mobilbox.mobi/gestorDocumental/rest-gestor/tareas/obtenerActividadesEnviadasPorIdUsuario/SoporteMovilgo/0/10',
+      `${API_BASE_TAREAS}/obtenerActividadesEnviadasPorIdUsuario/SoporteMovilgo/0/10`,
     );
 
     req.flush('failure', { status: 500, statusText: 'Server Error' });

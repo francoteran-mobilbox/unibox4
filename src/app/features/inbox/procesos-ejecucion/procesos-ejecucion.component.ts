@@ -18,13 +18,13 @@ import { NzSpinModule } from 'ng-zorro-antd/spin';
 import { NzTableModule } from 'ng-zorro-antd/table';
 import { NzToolTipModule } from 'ng-zorro-antd/tooltip';
 import { PageHeaderComponent } from '@shared/components/page-header/page-header.component';
+import { environment } from '../../../../environments/environment';
 import { ProcesoEjecucionDict, ProcesoEjecucionItem } from '../models/proceso-ejecucion.model';
 import { ActividadIbx, ActividadesResponse } from '../models/actividad-ibx.model';
 
-const API_PROCESOS =
-  'http://capacitacion4.mobilbox.mobi/gestorDocumental/rest-gestor/procesos-ejecucion/obtenerProcesosEnEjecucionPorActividadesUsuarioPorEstado';
-const API_ACTIVIDADES =
-  'http://capacitacion4.mobilbox.mobi/gestorDocumental/rest-gestor/tareas/obtenerActividadesIbxPorIdProcesoEE';
+const API_BASE = `${environment.apiBaseUrl}/gestorDocumental/rest-gestor`;
+const API_PROCESOS = `${API_BASE}/procesos-ejecucion/obtenerProcesosEnEjecucionPorActividadesUsuarioPorEstado`;
+const API_ACTIVIDADES = `${API_BASE}/tareas/obtenerActividadesIbxPorIdProcesoEE`;
 const ESTADO = 'eje';
 const ID_USUARIO = 'SoporteMovilgo';
 const PAGINA = 0;

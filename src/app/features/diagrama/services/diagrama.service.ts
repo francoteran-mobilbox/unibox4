@@ -6,6 +6,7 @@ import {
   ObtenerProcesosEjecucionRequest,
   ObtenerProcesosEjecucionResponse,
   ObtenerProcesosResponse,
+  VersionProceso,
   ObtenerXmlPathProcesoResponse,
   ObtenerJornadaCalendarioResponse,
   RolRaw,
@@ -46,6 +47,7 @@ const USUARIO_ACTUAL_ID = 'soportemovilgo';
 // Endpoint del backend que persiste el proceso. Hardcodeado por decisión
 // (estilo buildLocalUrl); migrarlo a environment cuando exista el host real.
 const CREAR_PROCESO_URL = 'http://localhost:8080/api/processes';
+const EDITAR_PROCESO_URL = 'http://localhost:8080/api/v1/processes';
 // Credenciales básicas del backend de procesos (por ahora hardcodeadas;
 // migrar a environment junto con la URL).
 const CREAR_PROCESO_CREDENCIALES = { usuario: 'user', password: 'password' };
@@ -53,7 +55,12 @@ const CREAR_PROCESO_CREDENCIALES = { usuario: 'user', password: 'password' };
 @Injectable({ providedIn: 'root' })
 export class DiagramaService {
   private readonly http = inject(HttpClient);
-  private readonly apiBaseUrl = environment.apiBaseUrl.replace(/\/+$/, '')+'/gestorDocumental';
+  private readonly diagramaApiBaseUrl = environment.diagramaApiBaseUrl.replace(/\/+$/, '');
+  private readonly diagramaUsuariosApiBaseUrl = environment.diagramaUsuariosApiBaseUrl.replace(
+    /\/+$/,
+    '',
+  );
+  private readonly gestorDocumentalBaseUrl = `${this.diagramaApiBaseUrl}/gestorDocumental`;
 
   obtenerProcesosEjecucion(
     request: ObtenerProcesosEjecucionRequest,
@@ -66,6 +73,13 @@ export class DiagramaService {
 
   obtenerProcesos(): Observable<ObtenerProcesosResponse> {
     return this.http.get<ObtenerProcesosResponse>(this.buildUrl(PROCESOS_PATH));
+  }
+
+  obtenerVersionesProceso(processId: number): Observable<readonly VersionProceso[]> {
+    return this.http.get<readonly VersionProceso[]>(
+      this.buildUrl(`/rest-gestor/procesos/obtenerVersionesProceso/${processId}`),
+      // `http://localhost:8085/gestorDocumental/rest-gestor/procesos/obtenerVersionesProceso/${processId}`,
+    );
   }
 
   obtenerXmlPathPorIdProceso(processrunningId: number): Observable<string> {
@@ -158,15 +172,26 @@ export class DiagramaService {
     return this.http.post<CrearProcesoResponse>(CREAR_PROCESO_URL, request, { headers });
   }
 
-  private buildUrl(path: string): string {
-    return `${this.apiBaseUrl}${path}`;
+  editarProceso(
+    processId: number,
+    request: CrearProcesoRequest,
+  ): Observable<CrearProcesoResponse> {
+    const headers = new HttpHeaders({
+      Authorization: `Basic ${btoa(
+        `${CREAR_PROCESO_CREDENCIALES.usuario}:${CREAR_PROCESO_CREDENCIALES.password}`,
+      )}`,
+    });
+
+    return this.http.put<CrearProcesoResponse>(`${EDITAR_PROCESO_URL}/${processId}`, request, {
+      headers,
+    });
   }
 
-  private buildLocalUrl(path: string): string {
-    return `http://localhost:8085/gestorDocumental${path}`;
+  private buildUrl(path: string): string {
+    return `${this.gestorDocumentalBaseUrl}${path}`;
   }
 
   private buildApiUrl(path: string): string {
-    return `${environment.apiBaseUrl}/api${path}`;
+    return `${this.diagramaUsuariosApiBaseUrl}/api${path}`;
   }
 }

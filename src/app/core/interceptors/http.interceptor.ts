@@ -6,6 +6,10 @@ export const httpInterceptor: HttpInterceptorFn = (req, next) => {
   const authService = inject(AuthService);
   const token = authService.accessToken();
 
+  if (req.headers.has('Authorization')) {
+    return next(req);
+  }
+  
   if (token === null) {
     return next(req);
   }

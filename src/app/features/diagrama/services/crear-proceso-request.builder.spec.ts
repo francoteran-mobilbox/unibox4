@@ -1589,4 +1589,25 @@ describe('CrearProcesoRequestBuilder - decisión', () => {
 
     expect(actividad?.documentosComunesActividad[0]?.nombreDocComunProceso).toBe('Flag Solicitud');
   });
+
+  it('transitionName toma el name de la transición del XML (nombre del canvas)', () => {
+    const builder = new CrearProcesoRequestBuilder();
+    const xml = XML_CON_TRANSICIONES.replace(
+      'id="Transicion 1" to="Fin_1"',
+      'id="Transicion 1" name="Mi transición" to="Fin_1"',
+    );
+
+    const request = builder.buildRequest(FORM_SOURCE, xml, 'admin');
+    const transicion = request.transiciones.find((w) => w.idActividadDestino === 'Fin_1');
+
+    expect(transicion?.transicion.transitionName).toBe('Mi transición');
+  });
+
+  it('transitionName queda vacío cuando la transición no tiene nombre', () => {
+    const builder = new CrearProcesoRequestBuilder();
+    const request = builder.buildRequest(FORM_SOURCE, XML_CON_TRANSICIONES, 'admin');
+    const transicion = request.transiciones.find((w) => w.idActividadDestino === 'Fin_1');
+
+    expect(transicion?.transicion.transitionName).toBe('');
+  });
 });

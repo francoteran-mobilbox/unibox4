@@ -134,25 +134,60 @@ export const TRANSICION_OPERADOR_REGLAS: readonly TransicionOperadorRegla[] = [
   { idOperadorRegla: 'coe', tipo: 'COR', operador: 'esExactamente' },
 ];
 
+function tipoNormalizadoOperador(tipo: string | null | undefined): string | null {
+  if (tipo === null || tipo === undefined || tipo.trim() === '') {
+    return null;
+  }
+
+  return tipo.trim().toUpperCase();
+}
+
+// Un metadato solo es usable en una regla de negocio si su tipo tiene
+// al menos un código de operador en TRANSICION_OPERADOR_REGLAS.
+export function tieneCodigoOperador(tipo: string | null | undefined): boolean {
+  const tipoNormalizado = tipoNormalizadoOperador(tipo);
+
+  return (
+    tipoNormalizado !== null &&
+    TRANSICION_OPERADOR_REGLAS.some((regla) => regla.tipo === tipoNormalizado)
+  );
+}
+
+// Operadores válidos para el tipo. Tipo sin código ⇒ lista vacía.
 export function operadoresPorTipoDato(
   tipo: string | null | undefined,
 ): readonly LabelValueOption<TransicionOperador>[] {
-  if (tipo === null || tipo === undefined || tipo.trim() === '') {
-    return TRANSICION_OPERADOR_OPTIONS;
+  const tipoNormalizado = tipoNormalizadoOperador(tipo);
+
+  if (tipoNormalizado === null) {
+    return [];
   }
 
-  const tipoNormalizado = tipo.trim().toUpperCase();
   const operadoresValidos = new Set(
     TRANSICION_OPERADOR_REGLAS.filter((regla) => regla.tipo === tipoNormalizado).map(
       (regla) => regla.operador,
     ),
   );
 
-  if (operadoresValidos.size === 0) {
-    return TRANSICION_OPERADOR_OPTIONS;
+  return TRANSICION_OPERADOR_OPTIONS.filter((option) => operadoresValidos.has(option.value));
+}
+
+// Código idOperadorRegla para tipo + operador. Es único por tipo.
+export function idOperadorReglaDe(
+  tipo: string | null | undefined,
+  operador: TransicionOperador | null | undefined,
+): string | null {
+  const tipoNormalizado = tipoNormalizadoOperador(tipo);
+
+  if (tipoNormalizado === null || operador === null || operador === undefined) {
+    return null;
   }
 
-  return TRANSICION_OPERADOR_OPTIONS.filter((option) => operadoresValidos.has(option.value));
+  return (
+    TRANSICION_OPERADOR_REGLAS.find(
+      (regla) => regla.tipo === tipoNormalizado && regla.operador === operador,
+    )?.idOperadorRegla ?? null
+  );
 }
 
 export function operadorDesdeIdOperadorRegla(id: string | null | undefined): TransicionOperador | null {
@@ -178,20 +213,28 @@ const FLAGS_VACIOS: TransicionFlags = {
 const COMBOS_TRANSICION: Record<string, Partial<TransicionFlags>> = {
   'tarea->reglaNegocio': { requiereTimer: true, interrupcion: true },
   'reglaNegocio->tarea': { reglasUsuario: true, reglasNegocio: true },
-  'reglaNegocio->fin': { reglasUsuario: true },
+  'reglaNegocio->fin': { reglasNegocio: true },
+  'reglaNegocio->finTerminate': { reglasNegocio: true },
+  'reglaNegocio->timer': { reglasNegocio: true },
+  'reglaNegocio->decision': { reglasNegocio: true },
+  'reglaNegocio->paralelo': { reglasNegocio: true },
   'tarea->tarea': { requiereTimer: true, reglasUsuario: true },
   'reglaNegocio->mensaje': { reglasUsuario: true, reglasNegocio: true },
   'reglaNegocio->reglaNegocio': { reglasNegocio: true },
+  'paralelo->tarea': { reglasUsuario: true },
+  'paralelo->mensaje': { reglasUsuario: true },
   'mensaje->tarea': { reglasUsuario: true },
   'mensaje->decision': { reglasUsuario: true },
   'tarea->mensaje': { requiereTimer: true, reglasUsuario: true },
   'inicio->tarea': { reglasUsuario: true },
   'decision->fin': { requiereTimer: true, accion: true },
+  'decision->finTerminate': { requiereTimer: true, accion: true },
   'decision->mensaje': { requiereTimer: true, accion: true, reglasUsuario: true },
-  'decision->tarea': { accion: true },
-  'decision->reglaNegocio': { accion: true },
-  'decision->decision': { accion: true },
-  'decision->timer': { accion: true, reglasUsuario: true },
+  'decision->tarea': { requiereTimer: true, accion: true, reglasUsuario: true },
+  'decision->reglaNegocio': { requiereTimer: true, accion: true },
+  'decision->decision': { requiereTimer: true, accion: true },
+  'decision->timer': { requiereTimer: true, accion: true },
+  'decision->paralelo': { requiereTimer: true, accion: true },
   'tarea->decision': { requiereTimer: true, reglasUsuario: true },
   'inicio->mensaje': { reglasUsuario: true },
   'tarea->timer': { requiereTimer: true, reglasUsuario: true },
@@ -202,6 +245,27 @@ export function flagsDeComboTransicion(
   destino: BpmnNodoKind,
 ): TransicionFlags {
   return { ...FLAGS_VACIOS, ...(COMBOS_TRANSICION[`${origen}->${destino}`] ?? {}) };
+}
+
+// Descarta de una configuración guardada las reglas que el combo
+// origen->destino no permite. Los checks (timer, acción) no se tocan.
+// Devuelve la misma referencia si no hay cambios.
+export function normalizarTransicionConfig(
+  origen: BpmnNodoKind,
+  destino: BpmnNodoKind,
+  config: TransicionConfig,
+): TransicionConfig {
+  const flags = flagsDeComboTransicion(origen, destino);
+  const reglasUsuario =
+    flags.reglasUsuario || config.reglasUsuario.length === 0 ? config.reglasUsuario : [];
+  const reglasNegocio =
+    flags.reglasNegocio || config.reglasNegocio.length === 0 ? config.reglasNegocio : [];
+
+  if (reglasUsuario === config.reglasUsuario && reglasNegocio === config.reglasNegocio) {
+    return config;
+  }
+
+  return { ...config, reglasUsuario, reglasNegocio };
 }
 
 export function buildDefaultTransicionConfig(): TransicionConfig {

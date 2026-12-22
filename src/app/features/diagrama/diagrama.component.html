@@ -265,6 +265,14 @@
                   </nz-tag>
                 </td>
                 <td class="diagrama__actions-col">
+                  <button nz-button nzType="text" nz-tooltip nzTooltipTitle="Ver versiones"
+                    aria-label="Ver versiones" (click)="onAbrirVersiones(row)">
+                    <span nz-icon nzType="fork" nzTheme="outline"></span>
+                  </button>
+                  <button nz-button nzType="text" nz-tooltip nzTooltipTitle="Comparar versiones"
+                    aria-label="Comparar versiones" (click)="procesoComparacion.set(row)">
+                    <span nz-icon nzType="apartment" nzTheme="outline"></span>
+                  </button>
                   @if (isDesktop()) {
                     <button
                       nz-button
@@ -303,6 +311,8 @@
         </nz-table>
       </nz-tab>
     </nz-tabset>
+
+    <app-comparador-versiones [procesoActual]="procesoComparacion()" [cargos]="cargosOptions()" [usuarios]="usuariosOptions()" (cerrado)="procesoComparacion.set(null)" />
 
     <nz-modal
       [nzVisible]="procesoModalVisible()"
@@ -571,7 +581,7 @@
 
     <nz-modal
       [nzVisible]="procesoDiagramaMontadoVisible()"
-      nzTitle="Diagrama asociado"
+      [nzTitle]="historialVisible() ? 'Versiones · ' + historialNombre() : 'Diagrama asociado'"
       [nzWidth]="isDesktop() ? '95vw' : 'calc(100vw - 32px)'"
       [nzClassName]="diagramaModalClase()"
       [nzMaskClosable]="false"
@@ -580,6 +590,27 @@
       [nzFooter]="diagramaAsociadoFooter"
     >
       <ng-container  *nzModalContent>
+        @if (historialVisible()) {
+          <div style="margin-bottom: 16px">
+            <label for="version-proceso">Versión del proceso: </label>
+            <nz-select id="version-proceso" style="min-width: 180px"
+              [ngModel]="historialSeleccion()" (ngModelChange)="onSeleccionVersion($event)">
+              @for (version of historialVersiones(); track version.process_id) {
+                <nz-option [nzValue]="version.process_id" [nzLabel]="'Versión ' + version.version" />
+              }
+            </nz-select>
+            @if (historialCargando()) { <span> Cargando versión...</span> }
+            @if (!historialCargando() && historialSeleccion() !== null && !historialError()) {
+              <span> Doble clic en un elemento para consultar su configuración.</span>
+            }
+            @if (!historialCargando() && historialVersiones().length === 0 && !historialError()) {
+              <span> No hay versiones disponibles.</span>
+            }
+          </div>
+          @if (historialError()) {
+            <nz-alert nzType="error" nzShowIcon [nzMessage]="historialError()" />
+          }
+        }
         @if (validacionDiagrama().length > 0) {
           <nz-alert
             [nzType]="tieneErroresValidacionDiagrama() ? 'error' : 'warning'"
@@ -602,15 +633,23 @@
               }
             </ul>
           </ng-template>
+        } @else if (validacionDiagramaRealizada()) {
+          <nz-alert
+            nzType="success"
+            nzShowIcon
+            class="diagrama__alert"
+            nzMessage="El diagrama está correctamente configurado."
+          />
         }
-        @if (isDesktop()) {
+        @if (isDesktop() && (!historialVisible() || (!historialCargando() && !historialError() && historialSeleccion() !== null))) {
           <div class="diagrama__editor-principal">
             <div class="diagrama__editor-canvas">
               <app-bpmn-base-preview
                 #procesoDiagramaPreview
                 class="diagrama__bpmn-preview"
                 [legacyXml]="procesoDiagramaXmlBase()"
-                [editable]="true"
+                [editable]="!historialVisible()"
+                [permitirSeleccion]="historialVisible()"
                 (diagramEdited)="onProcesoModalDiagramEdited()"
                 (elementActivated)="onDiagramaElementoActivado($event)"
               />
@@ -639,13 +678,41 @@
                 </div>
 
                 <div class="diagrama__editor-panel-cuerpo">
-                  <ng-container [ngTemplateOutlet]="diagramaElementoPanelContenido" />
+                  @if (historialVisible() && (diagramaElementoSeleccionado()?.kind === 'mensaje' || (diagramaElementoSeleccionado()?.kind === 'tarea' && diagramaElementoForm.controls.funcionalidad.value === 'cmf'))) {
+                    <section class="diagrama__consulta-acciones" aria-labelledby="consulta-detalles-titulo">
+                      <div class="diagrama__consulta-cabecera">
+                        <div>
+                          <h3 id="consulta-detalles-titulo">Consultar detalles</h3>
+                          <p>Revisa la configuración de esta versión.</p>
+                        </div>
+                        <span class="diagrama__consulta-etiqueta"><span nz-icon nzType="lock" nzTheme="outline" aria-hidden="true"></span> Solo lectura</span>
+                      </div>
+                      <div class="diagrama__consulta-botones">
+                      @if (diagramaElementoSeleccionado()?.kind === 'tarea' && diagramaElementoForm.controls.funcionalidad.value === 'cmf') {
+                        <button nz-button type="button" (click)="abrirSeleccionMetadatos()"><span nz-icon nzType="file-search" nzTheme="outline" aria-hidden="true"></span> Ver elementos requeridos</button>
+                      }
+                      @if (diagramaElementoSeleccionado()?.kind === 'mensaje') {
+                        <button nz-button type="button" (click)="abrirSubModalDestinatarios('para')"><span nz-icon nzType="mail" nzTheme="outline" aria-hidden="true"></span> Ver Para</button>
+                        <button nz-button type="button" (click)="abrirSubModalDestinatarios('cc')"><span nz-icon nzType="mail" nzTheme="outline" aria-hidden="true"></span> Ver Cc</button>
+                        <button nz-button type="button" (click)="abrirSubModalAsunto()"><span nz-icon nzType="profile" nzTheme="outline" aria-hidden="true"></span> Ver asunto</button>
+                        <button nz-button type="button" (click)="abrirSubModalContenido()"><span nz-icon nzType="file-text" nzTheme="outline" aria-hidden="true"></span> Ver contenido</button>
+                        @if (mostrarMensajeFormularioProceso()) {
+                          <button nz-button type="button" (click)="abrirSubModalFormulario()"><span nz-icon nzType="file-search" nzTheme="outline" aria-hidden="true"></span> Ver formulario de proceso</button>
+                        }
+                      }
+                      </div>
+                    </section>
+                  }
+                  <fieldset [disabled]="historialVisible()" [class.diagrama__consulta-formulario]="historialVisible()" (keydown)="bloquearTeclaEdicionHistorica($event)" style="border: 0; padding: 0; min-width: 0">
+                    <ng-container [ngTemplateOutlet]="diagramaElementoPanelContenido" />
+                  </fieldset>
                 </div>
 
                 <div class="diagrama__editor-panel-pie">
                   <button nz-button type="button" (click)="onCerrarDiagramaElementoPanel()">
-                    Cancelar
+                    {{ historialVisible() ? 'Cerrar' : 'Cancelar' }}
                   </button>
+                  @if (!historialVisible()) {
                   <button
                     nz-button
                     nzType="primary"
@@ -654,21 +721,24 @@
                   >
                     Listo
                   </button>
+                  }
                 </div>
               </aside>
             }
           </div>
-        } @else {
+        } @else if (!isDesktop()) {
           <span class="diagrama__mobile-info">Diagrama disponible solo en versión escritorio.</span>
         }
       </ng-container>
     </nz-modal>
 
     <ng-template #diagramaAsociadoFooter>
+      @if (!historialVisible()) {
       <button nz-button type="button" (click)="validarDiagramaAsociado()">
         <span nz-icon nzType="check-square"></span>
         Validar diagrama
       </button>
+      }
       <button nz-button type="button" (click)="alternarPantallaCompleta()">
         <span
           nz-icon
@@ -727,6 +797,9 @@
                 <nz-select formControlName="cargo" nzPlaceHolder="Selecciona cargo" nzAllowClear nzShowSearch>
                   @for (option of cargosOptions(); track option.value) {
                     <nz-option [nzValue]="option.value" [nzLabel]="option.label" />
+                  }
+                  @if (opcionHistoricaFaltante(cargosOptions(), diagramaElementoForm.controls.cargo.value)) {
+                    <nz-option [nzValue]="diagramaElementoForm.controls.cargo.value" [nzLabel]="'Cargo ID ' + diagramaElementoForm.controls.cargo.value" />
                   }
                 </nz-select>
               </div>
@@ -928,6 +1001,9 @@
                 @for (option of cargosOptions(); track option.value) {
                   <nz-option [nzValue]="option.value" [nzLabel]="option.label" />
                 }
+                @if (opcionHistoricaFaltante(cargosOptions(), mensajeElementoForm.controls.cargo.value)) {
+                  <nz-option [nzValue]="mensajeElementoForm.controls.cargo.value" [nzLabel]="'Cargo ID ' + mensajeElementoForm.controls.cargo.value" />
+                }
               </nz-select>
               @if (mensajeElementoForm.controls.cargo.touched && mensajeElementoForm.controls.cargo.invalid) {
                 <span class="diagrama__field-error">El cargo es obligatorio</span>
@@ -1068,6 +1144,9 @@
                 @for (option of cargosOptions(); track option.value) {
                   <nz-option [nzValue]="option.value" [nzLabel]="option.label" />
                 }
+                @if (opcionHistoricaFaltante(cargosOptions(), timerElementoForm.controls.cargo.value)) {
+                  <nz-option [nzValue]="timerElementoForm.controls.cargo.value" [nzLabel]="'Cargo ID ' + timerElementoForm.controls.cargo.value" />
+                }
               </nz-select>
               @if (timerElementoForm.controls.cargo.touched && timerElementoForm.controls.cargo.invalid) {
                 <span class="diagrama__field-error">El cargo es obligatorio</span>
@@ -1198,6 +1277,9 @@
                 <nz-select formControlName="cargo" nzPlaceHolder="Selecciona cargo" nzAllowClear nzShowSearch>
                   @for (option of cargosOptions(); track option.value) {
                     <nz-option [nzValue]="option.value" [nzLabel]="option.label" />
+                  }
+                  @if (opcionHistoricaFaltante(cargosOptions(), decisionElementoForm.controls.cargo.value)) {
+                    <nz-option [nzValue]="decisionElementoForm.controls.cargo.value" [nzLabel]="'Cargo ID ' + decisionElementoForm.controls.cargo.value" />
                   }
                 </nz-select>
               </div>
@@ -1615,10 +1697,11 @@
                          formControlName="idMetadato"
                          nzPlaceHolder="Metadato"
                          nzAllowClear
+                         nzShowSearch
                          [nzDisabled]="regla.controls.idDocumento.value === ''"
                        >
                          @for (
-                           option of metadatosDeDocumento(regla.controls.idDocumento.value);
+                            option of metadatosOperandoNegocio(regla.controls.idDocumento.value);
                            track option.value
                          ) {
                            <nz-option [nzValue]="option.value" [nzLabel]="option.label" />
@@ -1652,7 +1735,7 @@
                           nzPlaceHolder="Documento valor"
                           nzAllowClear
                         >
-                          @for (doc of documentosOptions(); track doc.value) {
+                          @for (doc of documentosReglasProceso(); track doc.value) {
                             <nz-option [nzValue]="doc.value" [nzLabel]="doc.label" />
                           }
                         </nz-select>
@@ -1660,10 +1743,11 @@
                           formControlName="idMetadatoValor"
                           nzPlaceHolder="Metadato valor"
                           nzAllowClear
+                          nzShowSearch
                           [nzDisabled]="regla.controls.idDocumentoValor.value === ''"
                         >
                           @for (
-                            option of metadatosDeDocumento(regla.controls.idDocumentoValor.value);
+                            option of metadatosOperandoNegocio(regla.controls.idDocumentoValor.value);
                             track option.value
                           ) {
                             <nz-option [nzValue]="option.value" [nzLabel]="option.label" />
@@ -1706,12 +1790,14 @@
       [nzTitle]="'Destinatarios — ' + (mensajeSubModalTarget() === 'para' ? 'Para' : 'Cc')"
       [nzWidth]="isDesktop() ? 560 : 'calc(100vw - 32px)'"
       nzClassName="mensaje-submodal"
+      [nzFooter]="historialVisible() ? mensajeConsultaFooter : undefined"
       nzOkText="Listo"
       nzCancelText="Cancelar"
       (nzOnCancel)="cerrarMensajeSubModal()"
       (nzOnOk)="cerrarMensajeSubModal()"
     >
       <ng-container *nzModalContent>
+        <div [attr.inert]="historialVisible() ? '' : null" [class.diagrama__consulta-submodal]="historialVisible()">
         <div [formGroup]="mensajeElementoForm">
           <div
             class="diagrama__tarea-form"
@@ -1729,6 +1815,13 @@
             >
               @for (option of usuariosOptions(); track option.value) {
                 <nz-option [nzValue]="option.value" [nzLabel]="option.label" />
+              }
+              @if (historialVisible()) {
+                @for (usuario of mensajeDestinatariosGrupoActivo().controls.usuariosSistema.value; track usuario) {
+                  @if (opcionHistoricaFaltante(usuariosOptions(), usuario)) {
+                    <nz-option [nzValue]="usuario" [nzLabel]="'Usuario ID ' + usuario" />
+                  }
+                }
               }
             </nz-select>
           </div>
@@ -1760,6 +1853,9 @@
                   @for (option of formulariosProcesoOptions(); track option.value) {
                     <nz-option [nzValue]="option.value" [nzLabel]="option.label" />
                   }
+                  @if (opcionHistoricaFaltante(formulariosProcesoOptions(), par.controls.idDocumento.value)) {
+                    <nz-option [nzValue]="par.controls.idDocumento.value" [nzLabel]="'Documento ID ' + par.controls.idDocumento.value" />
+                  }
                 </nz-select>
                 <nz-select
                   formControlName="idMetadato"
@@ -1769,6 +1865,9 @@
                 >
                   @for (option of mensajeMetadatosDePar(mensajeSubModalTarget(), i); track option.value) {
                     <nz-option [nzValue]="option.value" [nzLabel]="option.label" />
+                  }
+                  @if (opcionHistoricaFaltante(mensajeMetadatosDePar(mensajeSubModalTarget(), i), par.controls.idMetadato.value)) {
+                    <nz-option [nzValue]="par.controls.idMetadato.value" [nzLabel]="'Metadato ID ' + par.controls.idMetadato.value" />
                   }
                 </nz-select>
                 <button
@@ -1805,6 +1904,7 @@
           </div>
           </div>
         </div>
+        </div>
       </ng-container>
     </nz-modal>
 
@@ -1813,12 +1913,14 @@
       nzTitle="Asunto del correo"
       [nzWidth]="isDesktop() ? 620 : 'calc(100vw - 32px)'"
       nzClassName="mensaje-submodal"
+      [nzFooter]="historialVisible() ? mensajeConsultaFooter : undefined"
       nzOkText="Listo"
       nzCancelText="Cancelar"
       (nzOnCancel)="cerrarMensajeSubModal()"
       (nzOnOk)="cerrarMensajeSubModal()"
     >
       <ng-container *nzModalContent>
+        <div [attr.inert]="historialVisible() ? '' : null" [class.diagrama__consulta-submodal]="historialVisible()">
         <div class="diagrama__mensaje-token-bar">
           <nz-select
             [ngModel]="mensajeTokenDocumentoSeleccionado()"
@@ -1869,6 +1971,7 @@
           [ngModel]="mensajeElementoForm.controls.asunto.value"
           (ngModelChange)="mensajeElementoForm.controls.asunto.setValue($event)"
         ></textarea>
+        </div>
       </ng-container>
     </nz-modal>
 
@@ -1877,12 +1980,14 @@
       nzTitle="Contenido del correo"
       [nzWidth]="isDesktop() ? 760 : 'calc(100vw - 32px)'"
       nzClassName="mensaje-submodal mensaje-submodal--editor"
+      [nzFooter]="historialVisible() ? mensajeConsultaFooter : undefined"
       nzOkText="Listo"
       nzCancelText="Cancelar"
       (nzOnCancel)="cerrarMensajeSubModal()"
       (nzOnOk)="cerrarMensajeSubModal()"
     >
       <ng-container *nzModalContent>
+        <div [attr.inert]="historialVisible() ? '' : null" [class.diagrama__consulta-submodal]="historialVisible()">
         <div class="diagrama__mensaje-token-bar">
           <nz-select
             [ngModel]="mensajeTokenDocumentoSeleccionado()"
@@ -1959,6 +2064,7 @@
             </button>
           </div>
         </div>
+        </div>
       </ng-container>
     </nz-modal>
 
@@ -1967,12 +2073,14 @@
       nzTitle="Formulario de proceso"
       [nzWidth]="isDesktop() ? 720 : 'calc(100vw - 32px)'"
       nzClassName="mensaje-submodal"
+      [nzFooter]="historialVisible() ? mensajeConsultaFooter : undefined"
       nzOkText="Listo"
       nzCancelText="Cancelar"
       (nzOnCancel)="cerrarMensajeSubModal()"
       (nzOnOk)="cerrarMensajeSubModal()"
     >
       <ng-container *nzModalContent>
+        <div [attr.inert]="historialVisible() ? '' : null" [class.diagrama__consulta-submodal]="historialVisible()">
         @for (fila of mensajeFormularioRows(); track fila.uid; let i = $index) {
           <div class="diagrama__mensaje-form-row" [formGroup]="fila.group">
             <nz-select
@@ -1984,6 +2092,9 @@
               @for (option of documentosOptions(); track option.value) {
                 <nz-option [nzValue]="option.value" [nzLabel]="option.label" />
               }
+              @if (opcionHistoricaFaltante(documentosOptions(), fila.group.controls.idDocumento.value)) {
+                <nz-option [nzValue]="fila.group.controls.idDocumento.value" [nzLabel]="'Documento ID ' + fila.group.controls.idDocumento.value" />
+              }
             </nz-select>
             <nz-select
               formControlName="idsMetadatos"
@@ -1993,6 +2104,13 @@
             >
               @for (option of mensajeMetadatosDeFila(fila.uid); track option.value) {
                 <nz-option [nzValue]="option.value" [nzLabel]="option.label" />
+              }
+              @if (historialVisible()) {
+                @for (meta of fila.group.controls.idsMetadatos.value; track meta) {
+                  @if (opcionHistoricaFaltante(mensajeMetadatosDeFila(fila.uid), meta)) {
+                    <nz-option [nzValue]="meta" [nzLabel]="'Metadato ID ' + meta" />
+                  }
+                }
               }
             </nz-select>
             <button
@@ -2015,8 +2133,13 @@
         <button nz-button nzBlock nzType="dashed" type="button" (click)="agregarMensajeFormularioItem()">
           + Agregar formulario
         </button>
+        </div>
       </ng-container>
     </nz-modal>
+
+    <ng-template #mensajeConsultaFooter>
+      <button nz-button nzType="primary" type="button" (click)="cerrarMensajeSubModal()">Cerrar</button>
+    </ng-template>
 
     <nz-modal
       [nzVisible]="mecanismoConfigModalVisible()"
@@ -2198,6 +2321,7 @@
                   nz-button
                   nzType="text"
                   type="button"
+                  [disabled]="historialVisible()"
                   nz-tooltip
                   nzTooltipTitle="Gestionar formularios de proceso"
                   (click)="abrirCrudFormularios()"
@@ -2212,6 +2336,7 @@
                     nz-button
                     nzType="text"
                     type="button"
+                    [disabled]="historialVisible()"
                     (click)="abrirCrudFormularios()"
                   >
                     <span nz-icon nzType="setting"></span>
@@ -2221,6 +2346,7 @@
               } @else {
                 <nz-select
                   class="diagrama__formulario-select"
+                  [nzDisabled]="historialVisible()"
                   [ngModel]="formularioSeleccionadoId()"
                   (ngModelChange)="seleccionarFormularioProceso($event)"
                   nzPlaceHolder="Selecciona un formulario"
@@ -2276,6 +2402,7 @@
               @if (formularioSeleccionadoId() !== null) {
                 <label
                   nz-checkbox
+                  [nzDisabled]="historialVisible()"
                   class="diagrama__metadato-todos"
                   [nzChecked]="metadatosSeleccionadosTotal() === metadatosTotal() && metadatosTotal() > 0"
                   [nzIndeterminate]="metadatosSeleccionadosTotal() > 0 && metadatosSeleccionadosTotal() < metadatosTotal()"
@@ -2301,6 +2428,7 @@
                         </span>
                         <label
                           nz-checkbox
+                          [nzDisabled]="historialVisible()"
                           [nzChecked]="grupo.seleccionados === grupo.total && grupo.total > 0"
                           [nzIndeterminate]="grupo.seleccionados > 0 && grupo.seleccionados < grupo.total"
                           (nzCheckedChange)="seleccionarTodosMetadatosBloque(grupo.opciones, $event)"
@@ -2314,6 +2442,7 @@
                         <div class="diagrama__metadato-fila">
                           <label
                             nz-checkbox
+                            [nzDisabled]="historialVisible()"
                             [nzChecked]="metadatoTrabajoSeleccionado(opcion)"
                             (nzCheckedChange)="toggleMetadatoTrabajo(opcion)"
                           >
@@ -2673,10 +2802,12 @@
       [nzVisible]="traspasosModalAbierto()"
       (nzOnCancel)="cerrarConfigurarTraspasos()"
       (nzOnOk)="cerrarConfigurarTraspasos()"
+      [nzFooter]="historialVisible() ? traspasosConsultaFooter : undefined"
       nzOkText="Aceptar"
     >
       <ng-container *nzModalContent>
         <div class="diagrama__traspasos">
+          @if (!historialVisible()) {
           <p class="diagrama__traspaso-descripcion">
             Seleccione un metadato de origen y uno de destino luego agrega la configuración.
           </p>
@@ -2828,6 +2959,7 @@
               }
             </div>
           </div>
+          }
 
           <div class="diagrama__traspaso-configurados">
             <h5>Metadatos configurados ({{ traspasosTrabajo().length }})</h5>
@@ -2874,6 +3006,7 @@
                         }
                       </td>
                       <td>
+                        @if (!historialVisible()) {
                         <button
                           nz-button
                           nzType="text"
@@ -2885,8 +3018,21 @@
                         >
                           <span nz-icon nzType="delete"></span>
                         </button>
+                        }
                       </td>
                     </tr>
+                    @if (historialVisible() && (traspaso.paresColumnas?.length ?? 0) > 0) {
+                      <tr>
+                        <td colspan="9">
+                          <strong>Columnas emparejadas:</strong>
+                          <ul>
+                            @for (par of traspaso.paresColumnas; track $index) {
+                              <li>{{ par.origen.titulo }} ({{ par.origen.datafield }}) → {{ par.destino.titulo }} ({{ par.destino.datafield }})</li>
+                            }
+                          </ul>
+                        </td>
+                      </tr>
+                    }
                   }
                 </tbody>
               </table>
@@ -2895,6 +3041,10 @@
         </div>
       </ng-container>
     </nz-modal>
+
+    <ng-template #traspasosConsultaFooter>
+      <button nz-button nzType="primary" type="button" (click)="cerrarConfigurarTraspasos()">Cerrar</button>
+    </ng-template>
 
     <nz-modal
       nzTitle="Configuración no permitida"
@@ -3084,8 +3234,10 @@
     </nz-modal>
 
     <ng-template #seleccionMetadatosFooter>
-      <button nz-button (click)="cerrarSeleccionMetadatos()">Cancelar</button>
+      <button nz-button (click)="cerrarSeleccionMetadatos()">{{ historialVisible() ? 'Cerrar' : 'Cancelar' }}</button>
+      @if (!historialVisible()) {
       <button nz-button nzType="primary" (click)="guardarSeleccionMetadatos()">Guardar</button>
+      }
     </ng-template>
 
     <ng-template #crudFormulariosFooter>

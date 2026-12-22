@@ -229,6 +229,8 @@ export class LegacyXmlSerializerService {
 
     if (transition.name && transition.name.trim() !== '') {
       transitionElement.setAttribute('name', transition.name.trim());
+    } else {
+      transitionElement.removeAttribute('name');
     }
 
     return transitionElement;

@@ -53,6 +53,12 @@ export interface ProcesoConfiguracion {
   readonly id_catalogo?: readonly number[];
 }
 
+export interface VersionProceso {
+  readonly process_id: number;
+  readonly version: number;
+  readonly xml: string;
+}
+
 export interface DatoRequerido {
   readonly valor_por_defecto: string;
   readonly id_mecanismo_denominacion: number;

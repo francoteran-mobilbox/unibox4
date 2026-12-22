@@ -64,6 +64,7 @@ import {
   ProcesoCompartido,
   LegacyBpmnSnapshot,
   LegacyBpmnTransitionSnapshot,
+  VersionProceso,
 } from './models/diagrama.model';
 import { ResultadoValidacionDiagrama } from './models/validacion-diagrama.model';
 import type { CrearProcesoRequest } from './models/crear-proceso-request.model';
@@ -72,12 +73,13 @@ import type {
   DetalleMetadatoLegacy,
   DocumentoLegacyInfo,
 } from './models/legacy-xml-configuraciones.model';
-import { validarDiagrama } from './services/validador-diagrama';
+import { kindDeNodo, validarDiagrama } from './services/validador-diagrama';
 import {
   usosFormularioProceso,
   type UsosFormularioProcesoInput,
 } from './services/usos-formulario-proceso';
 import { BpmnBasePreviewComponent } from './components/bpmn-base-preview.component';
+import { ComparadorVersionesComponent } from './components/comparador-versiones.component';
 import { BpmnAdapterService } from './services/bpmn-adapter.service';
 import {
   CrearProcesoRequestBuilder,
@@ -161,7 +163,10 @@ import {
   LabelValueOption,
   buildDefaultTransicionConfig,
   flagsDeComboTransicion,
+  idOperadorReglaDe,
+  normalizarTransicionConfig,
   operadoresPorTipoDato,
+  tieneCodigoOperador,
 } from './models/transicion-config.model';
 
 interface MensajeFormularioItem {
@@ -393,6 +398,7 @@ const MODAL_FORM_DEFAULTS: ProcesoModalFormValue = {
     NzTagModule,
     NzToolTipModule,
     BpmnBasePreviewComponent,
+    ComparadorVersionesComponent,
     QuillEditorComponent,
   ],
   templateUrl: './diagrama.component.html',
@@ -429,6 +435,7 @@ export class DiagramaComponent {
   >({});
 
   protected readonly procesos = signal<readonly ProcesoConfiguracion[]>([]);
+  protected readonly procesoComparacion = signal<ProcesoConfiguracion | null>(null);
   protected readonly procesosTotalApi = signal(0);
   protected readonly procesosLoading = signal(false);
   protected readonly procesosError = signal('');
@@ -441,6 +448,14 @@ export class DiagramaComponent {
   protected readonly procesoEditId = signal<number | null>(null);
   protected readonly procesoEditSourceXml = signal('');
   protected readonly procesoDiagramModalVisible = signal(false);
+  protected readonly historialVisible = signal(false);
+  protected readonly historialVersiones = signal<readonly VersionProceso[]>([]);
+  protected readonly historialSeleccion = signal<number | null>(null);
+  protected readonly historialCargando = signal(false);
+  protected readonly historialError = signal('');
+  protected readonly historialNombre = signal('');
+  private historialSubscription?: Subscription;
+  private configuracionGeneration = 0;
   protected readonly procesoDiagramaMontadoVisible = signal(false);
   protected readonly procesoDiagramTouched = signal(false);
   protected readonly procesoDiagramaXmlBase = signal('');
@@ -836,6 +851,7 @@ export class DiagramaComponent {
   protected readonly transicionOrigenId = signal<string | null>(null);
   protected readonly transicionDestinoId = signal<string | null>(null);
   protected readonly validacionDiagrama = signal<readonly ResultadoValidacionDiagrama[]>([]);
+  protected readonly validacionDiagramaRealizada = signal(false);
   protected readonly tieneErroresValidacionDiagrama = computed(() =>
     this.validacionDiagrama().some((resultado) => resultado.nivel === 'error'),
   );
@@ -904,6 +920,21 @@ export class DiagramaComponent {
     }
 
     return this.mensajeMetadatosCache.get(Number(idDocumento)) ?? [];
+  }
+
+  // Metadatos usables como operando de una regla de negocio: su tipo debe
+  // tener códigos de operador (p. ej. excluye ADJ).
+  protected metadatosOperandoNegocio(idDocumento: string): readonly MetadatoOpcion[] {
+    return this.metadatosDeDocumento(idDocumento).filter((opcion) =>
+      tieneCodigoOperador(opcion.tipo),
+    );
+  }
+
+  // Tipo de metadato por documento y clave compuesta, o null si no está cargado.
+  private tipoMetadatoDe(idDocumento: number, clave: string): string | null {
+    const opcion = this.mensajeMetadatosCache.get(idDocumento)?.find((o) => o.value === clave);
+
+    return opcion?.tipo ?? null;
   }
 
   protected agregarTransicionReglaUsuario(): void {
@@ -1240,7 +1271,9 @@ export class DiagramaComponent {
         idDocumento: Number(v.idDocumento),
         idMetadato: v.idMetadato,
         operador: v.operador,
-        idOperadorRegla: v.idOperadorRegla !== '' ? v.idOperadorRegla : null,
+        idOperadorRegla:
+          idOperadorReglaDe(this.tipoMetadatoDe(Number(v.idDocumento), v.idMetadato), v.operador) ??
+          (v.idOperadorRegla !== '' ? v.idOperadorRegla : null),
         fuenteValor: v.fuenteValor,
         valorTexto: v.fuenteValor === 'valor' ? v.valorTexto : '',
         idDocumentoValor:
@@ -1533,7 +1566,7 @@ export class DiagramaComponent {
     return false;
   }
 
-  private mensajeDestinatariosGrupoActivo(): MensajeDestinatariosGroup {
+  protected mensajeDestinatariosGrupoActivo(): MensajeDestinatariosGroup {
     return this.grupoDestinatarios(this.mensajeSubModalTarget());
   }
 
@@ -2170,6 +2203,8 @@ export class DiagramaComponent {
     this.procesoAdvertenciaEjecucion.set('');
     this.procesoValidacionError.set([]);
     this.procesoDiagramaInvalido.set(false);
+    this.validacionDiagrama.set([]);
+    this.validacionDiagramaRealizada.set(false);
     this.documentosOptions.set([]);
     this.metadatosOptions.set([]);
     this.formulariosProceso.set([]);
@@ -2189,6 +2224,7 @@ export class DiagramaComponent {
   }
 
   protected onAbrirEditarProcesoModal(row: ProcesoConfiguracion): void {
+    this.historialVisible.set(false);
     const draft = this.buildDraftFromProceso(row);
 
     this.procesoModalMode.set('edit');
@@ -2201,6 +2237,8 @@ export class DiagramaComponent {
     this.procesoMecanismoError.set('');
     this.procesoValidacionError.set([]);
     this.procesoDiagramaInvalido.set(false);
+    this.validacionDiagrama.set([]);
+    this.validacionDiagramaRealizada.set(false);
 
     const procesosEE = row.procesosEE ?? 0;
     this.procesoAdvertenciaEjecucion.set(
@@ -2240,6 +2278,79 @@ export class DiagramaComponent {
     this.cargarConfiguracionMecanismo(row);
     this.cargarCompartirDesdeProceso(row);
     this.procesoModalVisible.set(true);
+  }
+
+  protected onAbrirVersiones(row: ProcesoConfiguracion): void {
+    this.historialSubscription?.unsubscribe();
+    this.configuracionGeneration++;
+    this.historialVisible.set(true);
+    this.historialNombre.set(row.nombre_proceso);
+    this.historialVersiones.set([]);
+    this.historialSeleccion.set(null);
+    this.historialError.set('');
+    this.historialCargando.set(true);
+    this.procesoDiagramaXmlBase.set('');
+    this.procesoDiagramaMontadoVisible.set(true);
+    this.procesoDiagramModalVisible.set(true);
+    this.historialSubscription = this.diagramaService.obtenerVersionesProceso(row.id_proceso).subscribe({
+      next: (versiones) => {
+        this.historialVersiones.set([...versiones].sort((a, b) => b.version - a.version));
+        const seleccion = versiones.find((v) => v.process_id === row.id_proceso) ?? versiones[0];
+        if (seleccion) this.onSeleccionVersion(seleccion.process_id);
+        else this.historialCargando.set(false);
+      },
+      error: () => {
+        this.historialCargando.set(false);
+        this.historialError.set('No fue posible cargar las versiones del proceso.');
+      },
+    });
+  }
+
+  protected onSeleccionVersion(processId: number): void {
+    const version = this.historialVersiones().find((v) => v.process_id === processId);
+    if (!version) return;
+    this.historialSubscription?.unsubscribe();
+    this.configuracionGeneration++;
+    this.historialSeleccion.set(processId);
+    this.historialError.set('');
+    this.historialCargando.set(true);
+    this.onCerrarDiagramaElementoPanel();
+    this.procesoDiagramaXmlBase.set('');
+    this.formulariosProceso.set([]);
+    this.documentosOptions.set([]);
+    this.actividadesProceso.set([]);
+    this.transicionesProceso.set([]);
+    this.tareaConfigs.set({});
+    this.timerConfigs.set({});
+    this.mensajeConfigs.set({});
+    this.decisionConfigs.set({});
+    this.transicionConfigs.set({});
+    if (!version.xml?.trim()) {
+      this.historialCargando.set(false);
+      this.historialError.set('Esta versión no dispone de un diagrama.');
+      return;
+    }
+    this.historialSubscription = forkJoin({
+      documentos: this.diagramaService.obtenerDocumentosComunProcesoSegunProcessId(processId),
+      tareas: this.diagramaService.obtenerTareasProceso(processId),
+    }).subscribe({
+      next: ({ documentos, tareas }) => {
+        this.documentosOptions.set(documentos.map((doc) => ({
+          label: doc.nombre_doc_comun,
+          value: String(doc.id_documento),
+        })));
+        this.cargarFormulariosProcesoDesdeBackend(documentos);
+        this.actividadesProceso.set(tareas.activities);
+        this.transicionesProceso.set(tareas.transitions);
+        this.aplicarActividadesAlDiagrama(tareas.activities);
+        this.procesoDiagramaXmlBase.set(version.xml);
+        this.historialCargando.set(false);
+      },
+      error: () => {
+        this.historialCargando.set(false);
+        this.historialError.set('No fue posible cargar la configuración de esta versión.');
+      },
+    });
   }
 
   protected onCerrarProcesoModal(): void {
@@ -2396,8 +2507,7 @@ export class DiagramaComponent {
       return configs;
     }
 
-    let resultado = configs;
-    let cambiado = false;
+    let resultado = this.normalizarConfigsPorCombo(configs, flujos);
 
     for (const flujo of flujos) {
       const config = resultado[flujo.id];
@@ -2432,10 +2542,46 @@ export class DiagramaComponent {
       }
 
       resultado = { ...resultado, [flujo.id]: { ...config, reglasUsuario: nuevasReglas } };
-      cambiado = true;
     }
 
-    return cambiado ? resultado : configs;
+    return resultado;
+  }
+
+  // Descarta reglas que el combo origen->destino no permite y aplica las
+  // reglas fijas de decisión (timer y acción). Devuelve la misma referencia
+  // si ninguna configuración cambia.
+  private normalizarConfigsPorCombo(
+    configs: Record<string, TransicionConfig>,
+    flujos: readonly LegacyBpmnTransitionSnapshot[],
+  ): Record<string, TransicionConfig> {
+    const nodos = this.snapshotDiagramaActual()?.nodes ?? [];
+    const porId = new Map(nodos.map((nodo) => [nodo.id, nodo]));
+    let resultado = configs;
+
+    for (const flujo of flujos) {
+      const config = configs[flujo.id];
+      const origen = porId.get(flujo.sourceId);
+      const destino = porId.get(flujo.targetId);
+
+      if (config === undefined || origen === undefined || destino === undefined) {
+        continue;
+      }
+
+      const normalizada = normalizarTransicionConfig(
+        kindDeNodo(origen),
+        kindDeNodo(destino),
+        config,
+      );
+
+      if (normalizada !== config) {
+        if (resultado === configs) {
+          resultado = { ...configs };
+        }
+        resultado[flujo.id] = normalizada;
+      }
+    }
+
+    return resultado;
   }
 
   private construirConfiguracionesLegacyXml(
@@ -2547,9 +2693,11 @@ export class DiagramaComponent {
       decisionConfigs: this.decisionConfigs(),
       transicionConfigs: transicionConfigsEfectivos,
       omitirValidacionMensaje: BYPASS_VALIDACION_MENSAJE,
+      tipoMetadato: (idDocumento, clave) => this.tipoMetadatoDe(idDocumento, clave),
     });
 
     this.validacionDiagrama.set(resultados);
+    this.validacionDiagramaRealizada.set(true);
     this.procesoDiagramaInvalido.set(
       resultados.some((resultado) => resultado.nivel === 'error'),
     );
@@ -2563,6 +2711,12 @@ export class DiagramaComponent {
   }
 
   protected onCerrarDiagramaAsociadoModal(): void {
+    if (this.historialVisible()) {
+      this.historialSubscription?.unsubscribe();
+      this.configuracionGeneration++;
+      this.historialVisible.set(false);
+      this.procesoDiagramaMontadoVisible.set(false);
+    }
     void this.salirPantallaCompleta();
     this.procesoDiagramaPreview?.limpiarMarcadoresValidacion();
     // Solo oculta el modal (clase display:none): el visor y su viewport quedan
@@ -2769,9 +2923,42 @@ export class DiagramaComponent {
         this.actividadesProceso.set(respuesta.activities);
         this.transicionesProceso.set(respuesta.transitions);
         this.aplicarActividadesAlDiagrama(respuesta.activities);
+        this.aplicarNombresTransicionesAlDiagrama(respuesta.activities, respuesta.transitions);
       },
       error: () => this.procesoConfiguracionCargando.set(false),
     });
+  }
+
+  // transition_name del REST es la fuente del nombre al cargar: sobrescribe
+  // cualquier cambio local no guardado. Empareja cada flujo del canvas con la
+  // transición del REST por actividad origen y destino.
+  private aplicarNombresTransicionesAlDiagrama(
+    actividades: readonly ActividadTareaProceso[],
+    transiciones: readonly TransicionTareaProceso[],
+  ): void {
+    const snapshot = this.snapshotDiagramaActual();
+
+    if (snapshot === null) {
+      return;
+    }
+
+    const mapa = new Map<number, string>();
+
+    for (const actividad of actividades) {
+      mapa.set(actividad.activity_id, claveDeActividad(actividad));
+    }
+
+    for (const flujo of snapshot.transitions) {
+      const transicion = transiciones.find(
+        (t) =>
+          mapa.get(t.activity_id_source) === flujo.sourceId &&
+          mapa.get(t.activity_id_destination) === flujo.targetId,
+      );
+
+      if (transicion !== undefined && transicion.transition_name !== flujo.name) {
+        this.procesoDiagramaPreview?.renameElement(flujo.id, transicion.transition_name ?? '');
+      }
+    }
   }
 
   private aplicarActividadesAlDiagrama(actividades: readonly ActividadTareaProceso[]): void {
@@ -2874,6 +3061,7 @@ export class DiagramaComponent {
     timersPendientes: readonly TimerMetadatoPendiente[],
     documentosReferenciados: Set<string>,
   ): void {
+    const generation = this.configuracionGeneration;
     for (const actividad of actividades) {
       const pendiente = timerMetadatoPendiente(actividad, claveDeActividad(actividad));
 
@@ -2914,12 +3102,15 @@ export class DiagramaComponent {
       Array.from(documentosReferenciados).map((id) => this.asegurarMetadatosDocumento$(id)),
     ).subscribe({
       next: () => {
+        if (generation !== this.configuracionGeneration) return;
         this.resolverTimerMetadato(timersPendientes);
         this.enriquecerTraspasosTarea();
         this.resolverReferenciasMensaje();
         this.procesoConfiguracionCargando.set(false);
       },
-      error: () => this.procesoConfiguracionCargando.set(false),
+      error: () => {
+        if (generation === this.configuracionGeneration) this.procesoConfiguracionCargando.set(false);
+      },
     });
   }
 
@@ -3275,6 +3466,8 @@ export class DiagramaComponent {
     // Editar el diagrama invalida el resultado de validación previo: se
     // reevaluará al guardar o al pulsar "Validar diagrama".
     this.procesoDiagramaInvalido.set(false);
+    this.validacionDiagrama.set([]);
+    this.validacionDiagramaRealizada.set(false);
     this.procesoDiagramTouched.set(true);
   }
 
@@ -3317,10 +3510,23 @@ export class DiagramaComponent {
     setTimeout(() => this.procesoDiagramaPreview?.notificarResize());
   }
 
+  protected bloquearTeclaEdicionHistorica(event: KeyboardEvent): void {
+    if (!this.historialVisible() || event.key === 'Tab') return;
+    const target = event.target;
+    if (target instanceof Element && target.closest(
+      'input, textarea, nz-select, nz-radio-group, nz-date-picker, nz-time-picker, [contenteditable], label[nz-checkbox]',
+    )) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }
+
   protected onCerrarDiagramaElementoPanel(): void {
     this.diagramaElementoSeleccionado.set(null);
     this.diagramaElementoNombreInput.set('');
     this.mensajeSubModal.set(null);
+    this.seleccionMetadatosModalAbierto.set(false);
+    this.traspasosModalAbierto.set(false);
     this.mensajeValidacionError.set('');
     this.transicionCombo.set(null);
     this.transicionValidacionError.set('');
@@ -3542,7 +3748,6 @@ export class DiagramaComponent {
     }
 
     const formValue = this.procesoForm.getRawValue();
-    const nowIso = new Date().toISOString();
     const usuarioCreador = USUARIO_CREADOR_PROCESO;
     const templateXml = this.construirTemplateXmlProceso(formValue, usuarioCreador);
     let liveXml = templateXml;
@@ -3564,38 +3769,11 @@ export class DiagramaComponent {
     } catch {
       // El visor BPMN no está inicializado; se omite la construcción del request.
     }
-    const payload = {
-      mode: this.procesoModalMode(),
-      id_proceso: this.procesoEditId(),
-      nombre: formValue.nombre.trim(),
-      responsables: formValue.responsables,
-      duracion: {
-        valor: formValue.duracionValor,
-        unidad: formValue.duracionUnidad,
-      },
-      familiaProceso: formValue.familiaProceso,
-      visibilidad: formValue.visibilidad,
-      mecanismoDenominacion: formValue.mecanismoDenominacion,
-      observaciones: formValue.observaciones?.trim() ?? '',
-      creaExpedienteElectronico: formValue.creaExpedienteElectronico,
-      publicaEnCatalogo: formValue.publicaEnCatalogo,
-      catalogosPublicacion: formValue.catalogosPublicacion,
-      aplicaJornadaLaboralEjecucion: formValue.aplicaJornadaLaboral,
-      jornada: formValue.aplicaJornadaLaboral ? formValue.jornada : null,
-      calendario: formValue.aplicaJornadaLaboral ? formValue.calendario : null,
-      diagrama: {
-        xmlBase: this.procesoEditSourceXml(),
-        modificadoEnSesion: this.procesoDiagramTouched(),
-        xmlLive: liveXml,
-      },
-      configuracionMecanismo: this.buildMecanismoConfigPayload(),
-      proceso_compartido:
-        formValue.visibilidad === 'privado'
-          ? this.buildProcesoCompartidoPayload()
-          : { grupo: [], usuario: [], cargo: [] },
-      submittedAt: nowIso,
-    };
-
+    const editIdRequest = this.procesoEditId();
+    if (request !== null && this.procesoModalMode() === 'edit' && editIdRequest !== null) {
+      // El backend de edición requiere identificar el proceso dentro del body.
+      request = { ...request, proceso: { ...request.proceso, processId: editIdRequest } };
+    }
     if (this.procesoModalMode() === 'create') {
       if (request === null) {
         this.procesoValidacionError.set([
@@ -3619,41 +3797,31 @@ export class DiagramaComponent {
         },
       });
       return;
-    } else {
-      const editId = this.procesoEditId();
-      if (editId !== null) {
-        this.procesos.set(
-          this.procesos().map((item) => {
-            if (item.id_proceso !== editId) {
-              return item;
-            }
-
-            return {
-              ...item,
-              xml: liveXml,
-              nombre_proceso: formValue.nombre.trim(),
-              ultima_modificacion: nowIso,
-              privado: formValue.visibilidad === 'privado',
-              compartido: formValue.visibilidad === 'publico',
-              modificado_por: 'usuario.local',
-              proceso_compartido: payload.proceso_compartido,
-              id_catalogo: formValue.catalogosPublicacion.map((id) => Number(id)),
-            };
-          }),
-        );
-      }
     }
 
-    console.log('Submit simulado Crear/Editar proceso', payload);
-    if (request !== null) {
-      console.log('CrearProcesoRequest', request);
+    if (request === null || editIdRequest === null) {
+      this.procesoValidacionError.set([
+        'No se pudo construir la configuración del proceso (el diagramador no está disponible). Reintente.',
+      ]);
+      return;
     }
 
-    // La simulación de edición comparte la secuencia de cierre con el POST real.
-    this.cerrarProcesoModalTrasGuardar();
+    this.procesoGuardando.set(true);
+    this.diagramaService.editarProceso(editIdRequest, request).subscribe({
+      next: () => {
+        this.cargarProcesos();
+        this.cerrarProcesoModalTrasGuardar();
+      },
+      error: () => {
+        this.procesoGuardando.set(false);
+        this.procesoValidacionError.set([
+          'No se pudo editar el proceso. Intenta nuevamente.',
+        ]);
+      },
+    });
   }
 
-  // Cierre del modal luego de persistir el proceso (POST 201 o simulación de edición).
+  // Cierre del modal luego de persistir el proceso.
   private cerrarProcesoModalTrasGuardar(): void {
     this.procesoGuardando.set(false);
     this.procesoModalVisible.set(false);
@@ -3685,9 +3853,19 @@ export class DiagramaComponent {
     const seleccionActual =
       this.tareaConfigs()[elemento.id]?.formularioRequeridoSeleccionado ?? null;
     if (seleccionActual !== null) {
-      const entrada = this.formulariosProceso().find(
+      let entrada = this.formulariosProceso().find(
         (f) => f.idFormulario === seleccionActual.idFormulario,
       );
+      if (entrada === undefined && this.historialVisible()) {
+        entrada = {
+          id: `historico-${seleccionActual.idFormulario}`,
+          idFormulario: seleccionActual.idFormulario,
+          nombre: seleccionActual.nombre || `Documento ID ${seleccionActual.idFormulario}`,
+          nombreDocumento: seleccionActual.nombreDocumento,
+          visibilidad: seleccionActual.visibilidad,
+        };
+        this.formulariosProceso.update((formularios) => [...formularios, entrada!]);
+      }
       this.formularioSeleccionadoId.set(entrada?.id ?? null);
       this.metadatosTrabajo.set(seleccionActual.metadatosSeleccionados);
       this.traspasosTrabajo.set(seleccionActual.metadatosTransferidos ?? []);
@@ -4079,6 +4257,13 @@ export class DiagramaComponent {
     return opcion.label.includes(' | ') ? opcion.label.split(' | ')[1] : opcion.label;
   }
 
+  protected opcionHistoricaFaltante(
+    opciones: readonly { readonly value: string }[],
+    valor: string | null | undefined,
+  ): boolean {
+    return this.historialVisible() && !!valor && !opciones.some((opcion) => opcion.value === valor);
+  }
+
   protected metadatosFormularioPorBloque(): readonly {
     bloque: string;
     opciones: readonly MetadatoOpcion[];
@@ -4096,7 +4281,14 @@ export class DiagramaComponent {
     if (fila === undefined || fila.idFormulario === 0) {
       return [];
     }
-    const opciones = this.mensajeMetadatosCache.get(fila.idFormulario) ?? [];
+    const opciones = [...(this.mensajeMetadatosCache.get(fila.idFormulario) ?? [])];
+    if (this.historialVisible()) {
+      for (const clave of seleccionadosActual) {
+        if (!opciones.some((opcion) => opcion.value === clave)) {
+          opciones.push({ label: `Metadato ID ${clave}`, value: clave, idMetadato: Number(clave) });
+        }
+      }
+    }
     const grupos = new Map<string, { ops: MetadatoOpcion[]; orden: number }>();
     for (const opcion of opciones) {
       const bloque = opcion.label.includes(' | ')

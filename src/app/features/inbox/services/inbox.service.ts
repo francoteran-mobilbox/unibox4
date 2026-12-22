@@ -2,12 +2,12 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, Signal, computed, inject, signal } from '@angular/core';
 import { catchError, finalize } from 'rxjs/operators';
 import { of } from 'rxjs';
+import { environment } from '../../../../environments/environment';
 import { ActividadEjecucion, ActividadResponse } from '../models/actividad.model';
 
-const API_BASE_RECIBIDAS =
-  'http://capacitacion4.mobilbox.mobi/gestorDocumental/rest-gestor/tareas/obtenerActividadesPorIdUsuario';
-const API_BASE_ENVIADAS =
-  'http://capacitacion4.mobilbox.mobi/gestorDocumental/rest-gestor/tareas/obtenerActividadesEnviadasPorIdUsuario';
+const API_BASE_TAREAS = `${environment.apiBaseUrl}/gestorDocumental/rest-gestor/tareas`;
+const API_BASE_RECIBIDAS = `${API_BASE_TAREAS}/obtenerActividadesPorIdUsuario`;
+const API_BASE_ENVIADAS = `${API_BASE_TAREAS}/obtenerActividadesEnviadasPorIdUsuario`;
 const ID_USUARIO = 'SoporteMovilgo';
 const PAGINA = 0;
 const ITEMS_POR_PAGINA = 10;

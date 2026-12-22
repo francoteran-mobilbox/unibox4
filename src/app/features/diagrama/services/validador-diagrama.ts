@@ -19,6 +19,8 @@ import {
   TransicionConfig,
   TransicionReglaNegocio,
   TransicionReglaUsuario,
+  operadoresPorTipoDato,
+  tieneCodigoOperador,
 } from '../models/transicion-config.model';
 import { ResultadoValidacionDiagrama } from '../models/validacion-diagrama.model';
 
@@ -262,6 +264,9 @@ export interface EntradaValidacionDiagrama {
   readonly decisionConfigs?: Readonly<Record<string, DecisionConfig>>;
   readonly transicionConfigs?: Readonly<Record<string, TransicionConfig>>;
   readonly omitirValidacionMensaje?: boolean;
+  // Tipo del metadato (p. ej. 'ALF', 'ADJ') por documento y clave.
+  // Devuelve null si el metadato no se conoce (p. ej. catálogo no cargado).
+  readonly tipoMetadato?: (idDocumento: number, clave: string) => string | null;
 }
 
 function destinoMensajeConfigurado(destino: MensajeDestinatarios): boolean {
@@ -513,6 +518,50 @@ function reglasNegocioIncompletas(reglas: readonly TransicionReglaNegocio[]): bo
   });
 }
 
+// Comprueba que el metadato izquierdo y, si aplica, el metadato derecho
+// (otroMetadato) tengan código de operador, y que el operador sea válido
+// para el tipo del metadato izquierdo. Tipo desconocido ⇒ no se valida.
+function erroresOperandosReglaNegocio(
+  regla: TransicionReglaNegocio,
+  tipoMetadato: (idDocumento: number, clave: string) => string | null,
+): string[] {
+  const errores: string[] = [];
+
+  if (regla.idDocumento === null || regla.idMetadato === null) {
+    return errores;
+  }
+
+  const tipoIzq = tipoMetadato(regla.idDocumento, regla.idMetadato);
+
+  if (tipoIzq !== null) {
+    if (!tieneCodigoOperador(tipoIzq)) {
+      errores.push(
+        `el metadato izquierdo es de tipo ${tipoIzq}, que no tiene operadores de regla de negocio.`,
+      );
+    } else if (!operadoresPorTipoDato(tipoIzq).some((o) => o.value === regla.operador)) {
+      errores.push(
+        `el operador no es válido para el metadato izquierdo de tipo ${tipoIzq}.`,
+      );
+    }
+  }
+
+  if (
+    regla.fuenteValor === 'otroMetadato' &&
+    regla.idDocumentoValor !== null &&
+    regla.idMetadatoValor !== null
+  ) {
+    const tipoDer = tipoMetadato(regla.idDocumentoValor, regla.idMetadatoValor);
+
+    if (tipoDer !== null && !tieneCodigoOperador(tipoDer)) {
+      errores.push(
+        `el metadato de comparación es de tipo ${tipoDer}, que no tiene operadores de regla de negocio.`,
+      );
+    }
+  }
+
+  return errores;
+}
+
 export function validarDominioDiagrama(
   snapshot: LegacyBpmnSnapshot,
   entrada: EntradaValidacionDiagrama,
@@ -553,19 +602,41 @@ export function validarDominioDiagrama(
     const kindOrigen = kindDeNodo(origen);
     const config = transicionConfigs[flujo.id];
 
-    if (kindOrigen === 'reglaNegocio' || kindOrigen === 'decision') {
-      // Las salidas de decisión con acción configurada no requieren reglas de negocio.
-      const exentaPorAccion =
-        kindOrigen === 'decision' &&
-        config !== undefined &&
-        config.accion !== null;
+    if (kindOrigen === 'reglaNegocio' && (config === undefined || config.reglasNegocio.length === 0)) {
+      resultados.push(
+        resultadoNodo(
+          'error',
+          origen,
+          `El gateway «${nombreDeNodo(origen)}» (${origen.id}) no tiene reglas de negocio en la salida hacia «${nombreDeNodo(destino)}».`,
+        ),
+      );
+    }
 
-      if (!exentaPorAccion && (config === undefined || config.reglasNegocio.length === 0)) {
+    if (kindOrigen === 'reglaNegocio' && config !== undefined && entrada.tipoMetadato !== undefined) {
+      for (const regla of config.reglasNegocio) {
+        const mensajes = erroresOperandosReglaNegocio(regla, entrada.tipoMetadato);
+
+        for (const mensaje of mensajes) {
+          resultados.push(
+            resultadoNodo(
+              'error',
+              origen,
+              `Regla de negocio de la salida de «${nombreDeNodo(origen)}» (${origen.id}) hacia «${nombreDeNodo(destino)}»: ${mensaje}`,
+            ),
+          );
+        }
+      }
+    }
+
+    // La salida de decisión exige acción (check "Requiere acción" + acción elegida).
+    // El timer es opcional.
+    if (kindOrigen === 'decision') {
+      if (config === undefined || !config.accionRequerida || config.accion === null) {
         resultados.push(
           resultadoNodo(
             'error',
             origen,
-            `El gateway «${nombreDeNodo(origen)}» (${origen.id}) no tiene reglas de negocio en la salida hacia «${nombreDeNodo(destino)}».`,
+            `La decisión «${nombreDeNodo(origen)}» (${origen.id}) no tiene acción en la salida hacia «${nombreDeNodo(destino)}».`,
           ),
         );
       }

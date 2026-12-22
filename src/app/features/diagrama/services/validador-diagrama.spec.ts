@@ -21,6 +21,7 @@ import {
 } from '../models/tarea-config.model';
 import {
   TransicionConfig,
+  TransicionReglaNegocio,
   buildDefaultTransicionConfig,
 } from '../models/transicion-config.model';
 import {
@@ -769,7 +770,31 @@ describe('validador-diagrama - ajustes', () => {
     expect(resultados.some((r) => r.mensaje.includes('reglas de negocio incompletas'))).toBeFalse();
   });
 
-  it('exenta la salida de decisión con acción de la regla de negocio', () => {
+  it('reporta salida de decisión sin acción aunque tenga timer', () => {
+    const transicionConfig: TransicionConfig = {
+      ...buildDefaultTransicionConfig(),
+      requiereTimer: true,
+    };
+
+    const snapshot = {
+      nodes: [
+        nodo('S', 'bpmn:StartEvent', { name: 'Inicio' }),
+        nodo('D', 'bpmn:InclusiveGateway', { name: 'Decisión' }),
+        nodo('F', 'bpmn:EndEvent', { name: 'Fin' }),
+      ],
+      transitions: [flujo('f1', 'S', 'D'), flujo('f2', 'D', 'F')],
+    };
+
+    const resultados = validarDominioDiagrama(
+      snapshot,
+      entrada({ transicionConfigs: { f2: transicionConfig } }),
+    );
+
+    expect(resultados.some((r) => r.mensaje.includes('no tiene acción'))).toBeTrue();
+    expect(resultados.some((r) => r.mensaje.includes('no tiene reglas de negocio'))).toBeFalse();
+  });
+
+  it('no exige timer en salida de decisión con acción', () => {
     const transicionConfig: TransicionConfig = {
       ...buildDefaultTransicionConfig(),
       accionRequerida: true,
@@ -790,7 +815,32 @@ describe('validador-diagrama - ajustes', () => {
       entrada({ transicionConfigs: { f2: transicionConfig } }),
     );
 
-    expect(resultados.some((r) => r.mensaje.includes('no tiene reglas de negocio'))).toBeFalse();
+    expect(resultados.some((r) => r.mensaje.includes('no tiene timer'))).toBeFalse();
+    expect(resultados.some((r) => r.mensaje.includes('no tiene acción'))).toBeFalse();
+  });
+
+  it('reporta salida de decisión con acción elegida pero check "Requiere acción" desmarcado', () => {
+    const transicionConfig: TransicionConfig = {
+      ...buildDefaultTransicionConfig(),
+      accionRequerida: false,
+      accion: 'FIRMAR_TOKEN',
+    };
+
+    const snapshot = {
+      nodes: [
+        nodo('S', 'bpmn:StartEvent', { name: 'Inicio' }),
+        nodo('D', 'bpmn:InclusiveGateway', { name: 'Decisión' }),
+        nodo('F', 'bpmn:EndEvent', { name: 'Fin' }),
+      ],
+      transitions: [flujo('f1', 'S', 'D'), flujo('f2', 'D', 'F')],
+    };
+
+    const resultados = validarDominioDiagrama(
+      snapshot,
+      entrada({ transicionConfigs: { f2: transicionConfig } }),
+    );
+
+    expect(resultados.some((r) => r.mensaje.includes('no tiene acción'))).toBeTrue();
   });
 
   it('mantiene la exigencia de reglas en salida de gateway exclusivo aunque tenga acción', () => {
@@ -815,5 +865,89 @@ describe('validador-diagrama - ajustes', () => {
     );
 
     expect(resultados.some((r) => r.mensaje.includes('no tiene reglas de negocio'))).toBeTrue();
+  });
+});
+
+describe('validarDominioDiagrama - operandos de reglas de negocio', () => {
+  const snapshotReglaNegocio = () => ({
+    nodes: [
+      nodo('S', 'bpmn:StartEvent', { name: 'Inicio' }),
+      nodo('R', 'bpmn:ExclusiveGateway', { name: 'Regla' }),
+      nodo('F', 'bpmn:EndEvent', { name: 'Fin' }),
+    ],
+    transitions: [flujo('f1', 'S', 'R'), flujo('f2', 'R', 'F')],
+  });
+
+  const reglaNegocio = (
+    overrides: Partial<TransicionReglaNegocio>,
+  ): TransicionReglaNegocio => ({
+    idDocumento: 795,
+    idMetadato: 'BM2177-866',
+    operador: 'contiene',
+    fuenteValor: 'valor',
+    valorTexto: 'A',
+    idDocumentoValor: null,
+    idMetadatoValor: null,
+    ...overrides,
+  });
+
+  const configCon = (regla: TransicionReglaNegocio): TransicionConfig => ({
+    ...buildDefaultTransicionConfig(),
+    reglasNegocio: [regla],
+  });
+
+  const tipos =
+    (mapa: Record<string, string>) =>
+    (idDocumento: number, clave: string): string | null =>
+      mapa[`${idDocumento}|${clave}`] ?? null;
+
+  it('reporta metadato izquierdo de tipo sin código (ADJ)', () => {
+    const resultados = validarDominioDiagrama(snapshotReglaNegocio(), {
+      transicionConfigs: { f2: configCon(reglaNegocio({})) },
+      tipoMetadato: tipos({ '795|BM2177-866': 'ADJ' }),
+    });
+
+    expect(resultados.some((r) => r.mensaje.includes('tipo ADJ'))).toBeTrue();
+  });
+
+  it('reporta operador incompatible con el tipo del metadato izquierdo', () => {
+    const resultados = validarDominioDiagrama(snapshotReglaNegocio(), {
+      transicionConfigs: { f2: configCon(reglaNegocio({ operador: 'mayorQue' })) },
+      tipoMetadato: tipos({ '795|BM2177-866': 'ALF' }),
+    });
+
+    expect(resultados.some((r) => r.mensaje.includes('operador no es válido'))).toBeTrue();
+  });
+
+  it('reporta metadato de comparación sin código', () => {
+    const resultados = validarDominioDiagrama(snapshotReglaNegocio(), {
+      transicionConfigs: {
+        f2: configCon(
+          reglaNegocio({
+            fuenteValor: 'otroMetadato',
+            valorTexto: '',
+            idDocumentoValor: 795,
+            idMetadatoValor: 'X-1',
+          }),
+        ),
+      },
+      tipoMetadato: tipos({ '795|BM2177-866': 'ALF', '795|X-1': 'ADJ' }),
+    });
+
+    expect(resultados.some((r) => r.mensaje.includes('comparación es de tipo ADJ'))).toBeTrue();
+  });
+
+  it('acepta regla válida y no valida operandos si el tipo es desconocido', () => {
+    const valida = validarDominioDiagrama(snapshotReglaNegocio(), {
+      transicionConfigs: { f2: configCon(reglaNegocio({})) },
+      tipoMetadato: tipos({ '795|BM2177-866': 'ALF' }),
+    });
+    const desconocida = validarDominioDiagrama(snapshotReglaNegocio(), {
+      transicionConfigs: { f2: configCon(reglaNegocio({})) },
+      tipoMetadato: tipos({}),
+    });
+
+    expect(valida.some((r) => r.mensaje.includes('Regla de negocio de la salida'))).toBeFalse();
+    expect(desconocida.some((r) => r.mensaje.includes('Regla de negocio de la salida'))).toBeFalse();
   });
 });

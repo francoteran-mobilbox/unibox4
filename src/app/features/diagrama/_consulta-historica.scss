@@ -1,0 +1,114 @@
+.diagrama__consulta-acciones {
+  margin-bottom: 1rem;
+  padding: 0.875rem;
+  border: 1px solid #bfdbfe;
+  border-left: 4px solid #2563eb;
+  border-radius: 10px;
+  background: #eff6ff;
+}
+
+.diagrama__consulta-cabecera {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+
+  h3 {
+    margin: 0;
+    color: #1e3a8a;
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+
+  p {
+    margin: 0.2rem 0 0;
+    color: #475569;
+    font-size: 0.8125rem;
+  }
+}
+
+.diagrama__consulta-etiqueta {
+  flex-shrink: 0;
+  padding: 0.2rem 0.5rem;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1e40af;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.diagrama__consulta-botones {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 0.5rem;
+
+  button {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    min-height: 40px;
+    height: auto;
+    padding: 0.45rem 0.65rem;
+    border-color: #93c5fd;
+    color: #1e40af;
+    font-weight: 500;
+    text-align: left;
+    white-space: normal;
+  }
+
+  button:hover {
+    border-color: #2563eb;
+    background: #dbeafe;
+    color: #1e3a8a;
+  }
+
+  button:focus-visible {
+    outline: 2px solid #1d4ed8;
+    outline-offset: 2px;
+  }
+}
+
+/* fieldset deshabilita los controles nativos, pero los componentes visuales
+   de NG-ZORRO también necesitan reflejar el estado de consulta. */
+.diagrama__consulta-formulario {
+  input.ant-input:disabled,
+  textarea.ant-input:disabled,
+  .ant-select-selector,
+  .ant-picker {
+    color: #475569 !important;
+    background: #f1f5f9 !important;
+    border-color: #cbd5e1 !important;
+    cursor: not-allowed;
+    opacity: 1;
+    -webkit-text-fill-color: #475569;
+  }
+
+  button:disabled {
+    color: #64748b !important;
+    background: #f1f5f9 !important;
+    border-color: #cbd5e1 !important;
+    box-shadow: none;
+    cursor: not-allowed;
+    opacity: 1;
+  }
+
+  .ant-checkbox-wrapper,
+  .ant-radio-wrapper {
+    color: #475569;
+    cursor: not-allowed;
+  }
+
+  .ant-checkbox-inner,
+  .ant-radio-inner {
+    background: #e2e8f0;
+    border-color: #94a3b8;
+  }
+
+  .ant-checkbox-checked .ant-checkbox-inner,
+  .ant-radio-checked .ant-radio-inner {
+    background: #64748b;
+    border-color: #64748b;
+  }
+}

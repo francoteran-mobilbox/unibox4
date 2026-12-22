@@ -52,6 +52,7 @@ interface LegacyTransition {
   readonly id?: string;
   readonly source: string;
   readonly target: string;
+  readonly name?: string;
 }
 
 interface LegacyColoringState {
@@ -61,6 +62,18 @@ interface LegacyColoringState {
 
 const INCLUSIVE_GATEWAY_PLAIN_MARKER = 'ubx-gateway-inclusive-plain';
 const MARCADOR_VALIDACION_ERROR = 'diagrama__validacion-error';
+
+function ReadonlyRules(eventBus: {
+  on: (event: string, priority: number, handler: () => boolean) => void;
+}): void {
+  for (const action of ['elements.move', 'elements.delete', 'elements.create', 'shape.create',
+    'shape.resize', 'shape.attach', 'connection.start', 'connection.create',
+    'connection.reconnect', 'connection.updateWaypoints', 'element.copy']) {
+    eventBus.on(`commandStack.${action}.canExecute`, 1500, () => false);
+  }
+}
+ReadonlyRules.$inject = ['eventBus'];
+const READONLY_MODULE = { __init__: ['readonlyRules'], readonlyRules: ['type', ReadonlyRules] };
 
 const BPMN_TEMPLATE_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -142,6 +155,10 @@ const BASE_DIAGRAM_XML = `<?xml version="1.0" encoding="UTF-8"?>
         stroke: #ef4444 !important;
         stroke-width: 2.5px !important;
       }
+
+      .bpmn-preview ::ng-deep .comparacion-agregado .djs-visual > :first-child { stroke: #15803d !important; stroke-width: 3px !important; }
+      .bpmn-preview ::ng-deep .comparacion-eliminado .djs-visual > :first-child { stroke: #b91c1c !important; stroke-width: 3px !important; }
+      .bpmn-preview ::ng-deep .comparacion-modificado .djs-visual > :first-child { stroke: #b45309 !important; stroke-width: 3px !important; }
     `,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -153,6 +170,20 @@ export class BpmnBasePreviewComponent implements AfterViewInit, OnDestroy {
   @Input() canvasHeight = '400px';
 
   @Input() editable = false;
+
+  @Input() permitirSeleccion = false;
+
+  @Input()
+  set elementoCentrado(id: string | null | undefined) {
+    this.elementoCentradoValue = id ?? null;
+    if (this.elementoCentradoValue) this.centrarElemento(this.elementoCentradoValue);
+  }
+
+  @Input()
+  set diferencias(value: Readonly<Record<string, 'agregado' | 'eliminado' | 'modificado'>> | null | undefined) {
+    this.diferenciasValue = value ?? {};
+    this.scheduleRender();
+  }
 
   @Input()
   set legacyXml(value: string | null | undefined) {
@@ -182,6 +213,8 @@ export class BpmnBasePreviewComponent implements AfterViewInit, OnDestroy {
   private readonly legacyXmlSerializer = inject(LegacyXmlSerializerService);
   private modeler: Modeler | null = null;
   private legacyXmlValue = '';
+  private diferenciasValue: Readonly<Record<string, 'agregado' | 'eliminado' | 'modificado'>> = {};
+  private elementoCentradoValue: string | null = null;
   private executedElementIdsValue: readonly string[] = [];
   private flowProgressItemsValue: readonly LegacyFlowProgress[] = [];
   private viewReady = false;
@@ -229,6 +262,22 @@ export class BpmnBasePreviewComponent implements AfterViewInit, OnDestroy {
       canvas?.resized?.();
     } catch {
       // Ignore non-critical viewport recalculations when the canvas is unavailable.
+    }
+  }
+
+  centrarElemento(id: string): void {
+    try {
+      const canvas = this.modeler?.get('canvas') as { viewbox: { (): { width: number; height: number }; (box: { x: number; y: number; width: number; height: number }): void } } | undefined;
+      const registry = this.modeler?.get('elementRegistry') as { get: (id: string) => { x?: number; y?: number; width?: number; height?: number; waypoints?: { x: number; y: number }[] } | undefined } | undefined;
+      const elemento = registry?.get(id);
+      if (!canvas || !elemento) return;
+      const puntos = elemento.waypoints;
+      const x = puntos?.length ? (Math.min(...puntos.map((p) => p.x)) + Math.max(...puntos.map((p) => p.x))) / 2 : (elemento.x ?? 0) + (elemento.width ?? 0) / 2;
+      const y = puntos?.length ? (Math.min(...puntos.map((p) => p.y)) + Math.max(...puntos.map((p) => p.y))) / 2 : (elemento.y ?? 0) + (elemento.height ?? 0) / 2;
+      const vista = canvas.viewbox();
+      if (vista.width > 0 && vista.height > 0) canvas.viewbox({ x: x - vista.width / 2, y: y - vista.height / 2, width: vista.width, height: vista.height });
+    } catch {
+      // La vista puede no estar disponible mientras se importa el diagrama.
     }
   }
 
@@ -310,12 +359,12 @@ export class BpmnBasePreviewComponent implements AfterViewInit, OnDestroy {
         this.suppressDiagramEditedEvent = true;
         this.modeler = new Modeler({
           container: this.canvasRef.nativeElement,
-          additionalModules: this.editable ? CUSTOM_BPMN_MODULES : [],
+          additionalModules: this.editable ? CUSTOM_BPMN_MODULES : [READONLY_MODULE],
         });
         this.registerDiagramEditedListener();
         this.registerInclusiveGatewayPlainStyleListener();
 
-        if (this.editable) {
+        if (this.editable || this.permitirSeleccion) {
           this.registerDiagramElementActivatedListener();
         }
 
@@ -327,11 +376,17 @@ export class BpmnBasePreviewComponent implements AfterViewInit, OnDestroy {
             executedElementIds: this.executedElementIdsValue,
             flowProgressItems: this.flowProgressItemsValue,
           });
+          const canvas = this.modeler.get('canvas') as { addMarker: (element: string, marker: string) => void };
+          const registry = this.modeler.get('elementRegistry') as { get: (id: string) => unknown };
+          for (const [id, estado] of Object.entries(this.diferenciasValue)) {
+            if (registry.get(id)) canvas.addMarker(id, `comparacion-${estado}`);
+          }
         } else {
           await this.modeler.importXML(BASE_DIAGRAM_XML);
         }
 
         this.centerOnStartEvent();
+        if (this.elementoCentradoValue) this.centrarElemento(this.elementoCentradoValue);
         this.applyInclusiveGatewayPlainStyle();
         this.suppressDiagramEditedEvent = false;
       } catch {
@@ -624,6 +679,7 @@ export class BpmnBasePreviewComponent implements AfterViewInit, OnDestroy {
           id: transitionId,
           source: id,
           target: this.normalizeId(transition.getAttribute('to')),
+          name: transition.getAttribute('name') ?? '',
         });
       }
     };
@@ -673,6 +729,7 @@ export class BpmnBasePreviewComponent implements AfterViewInit, OnDestroy {
           id: transitionId,
           source: id,
           target,
+          name: transitionNode.getAttribute('name') ?? '',
         });
       }
 
@@ -733,6 +790,10 @@ export class BpmnBasePreviewComponent implements AfterViewInit, OnDestroy {
       }
 
       modeling.updateProperties?.(connection, { id: transition.id });
+
+      if (transition.name) {
+        modeling.updateProperties?.(connection, { name: transition.name });
+      }
     }
   }
 

@@ -4,6 +4,8 @@
   "scripts": {
     "ng": "ng",
     "start": "ng serve",
+    "start:server-a": "ng serve --configuration server-a --port 4200",
+    "start:server-b": "ng serve --configuration server-b --port 4201",
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
     "test": "ng test"

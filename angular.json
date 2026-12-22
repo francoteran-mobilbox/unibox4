@@ -72,6 +72,28 @@
               "optimization": false,
               "extractLicenses": false,
               "sourceMap": true
+            },
+            "server-a": {
+              "fileReplacements": [
+                {
+                  "replace": "src/environments/environment.ts",
+                  "with": "src/environments/environment.server-a.ts"
+                }
+              ],
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true
+            },
+            "server-b": {
+              "fileReplacements": [
+                {
+                  "replace": "src/environments/environment.ts",
+                  "with": "src/environments/environment.server-b.ts"
+                }
+              ],
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true
             }
           },
           "defaultConfiguration": "production"
@@ -84,6 +106,12 @@
             },
             "development": {
               "buildTarget": "ubx4-app:build:development"
+            },
+            "server-a": {
+              "buildTarget": "ubx4-app:build:server-a"
+            },
+            "server-b": {
+              "buildTarget": "ubx4-app:build:server-b"
             }
           },
           "defaultConfiguration": "development"

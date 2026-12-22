@@ -85,4 +85,28 @@ describe('DiagramaService', () => {
 
     expect(respuesta).toEqual({ processId: 1309 });
   });
+
+  it('obtiene el historial para el id del proceso', () => {
+    service.obtenerVersionesProceso(1319).subscribe();
+    const req = esperarPeticion(httpMock, '/rest-gestor/procesos/obtenerVersionesProceso/1319');
+    expect(req.request.method).toBe('GET');
+    req.flush([{ process_id: 1300, version: 1, xml: '<process-definition />' }]);
+  });
+
+  it('edita el proceso con PUT al endpoint versionado y processId en el body', () => {
+    const request = { proceso: { processId: 1309, processName: 'Proceso Test' } } as any;
+
+    service.editarProceso(1309, request).subscribe();
+
+    const req = httpMock.expectOne(
+      (r) => r.url === 'http://localhost:8080/api/v1/processes/1309',
+    );
+
+    expect(req.request.method).toBe('PUT');
+    expect(req.request.body).toBe(request);
+    expect(req.request.body.proceso.processId).toBe(1309);
+    expect(req.request.headers.get('Authorization')).toBe('Basic dXNlcjpwYXNzd29yZA==');
+
+    req.flush({ processId: 1309 });
+  });
 });

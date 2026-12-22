@@ -1126,3 +1126,22 @@
 .diagrama__editor-panel .diagrama__element-modal-alert {
   margin: 0 0 0.25rem;
 }
+/* Los controles permanecen visibles; los paneles desplegables siguen navegables. */
+.diagrama__consulta-formulario {
+  nz-select, nz-radio-group, nz-date-picker, nz-time-picker, label[nz-checkbox], [contenteditable] {
+    pointer-events: none;
+  }
+
+  ::ng-deep .ant-select-selector,
+  ::ng-deep .ant-picker {
+    background: #f1f5f9 !important;
+    cursor: not-allowed;
+  }
+}
+
+.diagrama__consulta-submodal {
+  button, .diagrama__mensaje-token-bar, .ql-toolbar {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}

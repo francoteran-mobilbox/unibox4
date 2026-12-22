@@ -1,0 +1,161 @@
+<nz-modal [nzVisible]="proceso() !== null" [nzTitle]="'Comparar versiones · ' + (proceso()?.nombre_proceso ?? '')"
+  [nzWidth]="'95vw'" [nzFooter]="pieComparador" [nzKeyboard]="!pantallaCompleta()" [nzClassName]="pantallaCompleta() ? 'comparador-modal comparador-modal--fullscreen' : 'comparador-modal'" (nzOnCancel)="cerrar()">
+  <ng-container *nzModalContent>
+    <div class="comparador__selectores">
+      <label>Versión anterior
+        <nz-select [ngModel]="anteriorId()" (ngModelChange)="cambiar('anterior', $event)" nzPlaceHolder="Seleccionar">
+          @for (version of versiones(); track version.process_id) {
+            <nz-option [nzValue]="version.process_id" [nzLabel]="'Versión ' + version.version" />
+          }
+        </nz-select>
+      </label>
+      <label>Versión posterior
+        <nz-select [ngModel]="posteriorId()" (ngModelChange)="cambiar('posterior', $event)" nzPlaceHolder="Seleccionar">
+          @for (version of versiones(); track version.process_id) {
+            <nz-option [nzValue]="version.process_id" [nzLabel]="'Versión ' + version.version" />
+          }
+        </nz-select>
+      </label>
+    </div>
+    @if (error()) { <nz-alert nzType="error" nzShowIcon [nzMessage]="error()" /> }
+    @if (cargando()) { <nz-spin nzSimple /> <span> Cargando versiones y configuraciones…</span> }
+    @if (resultado(); as comparacion) {
+      @if ((anterior()?.advertencias?.length ?? 0) + (posterior()?.advertencias?.length ?? 0) > 0) {
+        <nz-alert nzType="warning" nzShowIcon nzMessage="Comparación parcial: faltan configuraciones o referencias. Revisa los avisos antes de interpretar el resultado." />
+        <ul>
+          @for (aviso of anterior()?.advertencias ?? []; track aviso) { <li>Anterior: {{ aviso }}</li> }
+          @for (aviso of posterior()?.advertencias ?? []; track aviso) { <li>Posterior: {{ aviso }}</li> }
+        </ul>
+      }
+      <div class="comparador__leyenda" aria-label="Leyenda de diferencias">
+        <span class="comparador__agregado">● Agregados: {{ conteos().agregados }}</span>
+        <span class="comparador__eliminado">● Eliminados: {{ conteos().eliminados }}</span>
+        <span class="comparador__modificado">● Modificados: {{ conteos().modificados }}</span>
+        <span>{{ comparacion.diferencias.length }} diferencias</span>
+      </div>
+      <p>Doble clic en un elemento resaltado o selecciónalo en la lista para ver el detalle.</p>
+      <div class="comparador__diagramas">
+        <section aria-label="Diagrama de la versión anterior">
+          <h3>Versión anterior</h3>
+          <app-bpmn-base-preview [legacyXml]="xmlA()" [permitirSeleccion]="true" [diferencias]="marcadoresA()" [elementoCentrado]="seleccionDetalle()?.anterior?.id" (elementActivated)="seleccionarElemento($event.id, 'anterior')" />
+        </section>
+        <section aria-label="Diagrama de la versión posterior">
+          <h3>Versión posterior</h3>
+          <app-bpmn-base-preview [legacyXml]="xmlB()" [permitirSeleccion]="true" [diferencias]="marcadoresB()" [elementoCentrado]="seleccionDetalle()?.posterior?.id" (elementActivated)="seleccionarElemento($event.id, 'posterior')" />
+        </section>
+      </div>
+      @if (vinculosVisibles) {
+      <section class="comparador__vinculos">
+        <h3>Vincular elementos equivalentes</h3>
+        <p>Si un elemento cambió de nombre o hay nombres repetidos, vincula el eliminado con el agregado correspondiente. La vinculación solo dura durante esta comparación.</p>
+        <div class="comparador__vinculos-fila">
+          <nz-select [ngModel]="tipoVinculo()" (ngModelChange)="tipoVinculo.set($event); seleccionA.set(null); seleccionB.set(null)" aria-label="Tipo de elemento">
+            <nz-option nzValue="nodo" nzLabel="Nodos" /><nz-option nzValue="transicion" nzLabel="Transiciones" />
+          </nz-select>
+          <nz-select [ngModel]="seleccionA()" (ngModelChange)="seleccionA.set($event)" nzPlaceHolder="Elemento anterior" aria-label="Elemento anterior">
+            @for (elemento of pendientesA(); track elemento.id) { <nz-option [nzValue]="elemento.id" [nzLabel]="label(elemento)" /> }
+          </nz-select>
+          <nz-select [ngModel]="seleccionB()" (ngModelChange)="seleccionB.set($event)" nzPlaceHolder="Elemento posterior" aria-label="Elemento posterior">
+            @for (elemento of pendientesB(); track elemento.id) { <nz-option [nzValue]="elemento.id" [nzLabel]="label(elemento)" /> }
+          </nz-select>
+          <button nz-button type="button" [disabled]="!seleccionA() || !seleccionB()" (click)="vincular()">Vincular</button>
+        </div>
+        @for (vinculo of vinculosNodos(); track vinculo.anterior) {
+          <div>Nodo: {{ vinculo.anterior }} → {{ vinculo.posterior }} <button nz-button nzType="text" type="button" (click)="quitarVinculo('nodo', vinculo)">Quitar vínculo</button></div>
+        }
+        @for (vinculo of vinculosTransiciones(); track vinculo.anterior) {
+          <div>Transición: {{ vinculo.anterior }} → {{ vinculo.posterior }} <button nz-button nzType="text" type="button" (click)="quitarVinculo('transicion', vinculo)">Quitar vínculo</button></div>
+        }
+      </section>
+      }
+      <div class="comparador__resultados">
+        <section class="comparador__lista">
+          <div class="comparador__encabezado"><h3>Diferencias</h3><span>{{ diferenciasFiltradas().length }} / {{ comparacion.diferencias.length }}</span></div>
+          <label class="comparador__filtro">Buscar diferencias
+            <input type="search" placeholder="Nombre, identificador o propiedad" [ngModel]="busqueda()" (ngModelChange)="busqueda.set($event)" />
+          </label>
+          <div class="comparador__filtros">
+            <label class="comparador__filtro">Estado
+              <select [ngModel]="filtroEstado()" (ngModelChange)="filtroEstado.set($event)">
+                <option value="todos">Todos</option><option value="agregado">Agregados</option><option value="modificado">Modificados</option><option value="eliminado">Eliminados</option>
+              </select>
+            </label>
+            <label class="comparador__filtro">Tipo de elemento
+              <select [ngModel]="filtroTipo()" (ngModelChange)="filtroTipo.set($event)">
+                <option value="todos">Todos</option><option value="nodo">Nodos</option><option value="transicion">Transiciones</option>
+              </select>
+            </label>
+          </div>
+          <div class="comparador__items">
+          @for (diferencia of diferenciasFiltradas(); track diferencia) {
+            <button type="button" class="comparador__diferencia" [class.comparador__diferencia--activa]="seleccionDetalle() === diferencia" [attr.aria-pressed]="seleccionDetalle() === diferencia" [attr.aria-label]="(diferencia.posterior?.nombre || diferencia.anterior?.nombre || 'Sin nombre') + ' · ' + diferencia.estado + ' · ' + (diferencia.clase === 'nodo' ? 'Nodo' : 'Transición') + ' · ' + (diferencia.posterior?.id || diferencia.anterior?.id)" (click)="seleccionarDesdeLista(diferencia)">
+              <span class="comparador__distintivo" [class.comparador__distintivo--agregado]="diferencia.estado === 'agregado'" [class.comparador__distintivo--eliminado]="diferencia.estado === 'eliminado'" [class.comparador__distintivo--modificado]="diferencia.estado === 'modificado'" aria-hidden="true">{{ diferencia.estado === 'agregado' ? 'A' : diferencia.estado === 'eliminado' ? 'E' : 'M' }}</span>
+              <span class="comparador__item-contenido"><strong>{{ diferencia.posterior?.nombre || diferencia.anterior?.nombre || 'Sin nombre' }}</strong>
+                <small>{{ diferencia.clase === 'nodo' ? 'Nodo' : 'Transición' }} · {{ diferencia.posterior?.id || diferencia.anterior?.id }}</small>
+              </span>
+            </button>
+          } @empty { <p class="comparador__vacio">{{ comparacion.diferencias.length ? 'No hay diferencias que coincidan con los filtros.' : 'No se detectaron diferencias comparables.' }}</p> }
+          </div>
+        </section>
+        <section class="comparador__detalle" aria-live="polite">
+          <h3>Detalle de la diferencia</h3>
+          @if (seleccionDetalle(); as detalle) {
+            <dl class="comparador__resumen-detalle">
+              <div><dt>Nombre</dt><dd>{{ detalle.posterior?.nombre || detalle.anterior?.nombre || 'Sin nombre' }}</dd></div>
+              <div><dt>Tipo</dt><dd>{{ detalle.clase === 'nodo' ? 'Nodo' : 'Transición' }}</dd></div>
+              <div><dt>Estado</dt><dd>{{ detalle.estado === 'agregado' ? 'Agregado' : detalle.estado === 'eliminado' ? 'Eliminado' : 'Modificado' }}</dd></div>
+              <div><dt>Diferencia</dt><dd>{{ detalle.estado === 'modificado' ? detalle.cambios.length + (detalle.cambios.length === 1 ? ' propiedad modificada' : ' propiedades modificadas') : detalle.estado === 'agregado' ? 'Elemento agregado' : 'Elemento eliminado' }}</dd></div>
+            </dl>
+            <h4>Comparación por propiedad</h4>
+            @if (detalle.clase === 'transicion') { <p class="comparador__nota">Las reglas se comparan por posición; el mismo número no garantiza que sean equivalentes entre versiones.</p> }
+            <div class="comparador__tabla-contenedor"><table class="comparador__tabla">
+              <thead><tr><th scope="col">Propiedad</th><th scope="col">Versión anterior</th><th scope="col">Versión posterior</th></tr></thead>
+              <tbody>
+              @for (cambio of camposDetalle(detalle); track cambio.campo) {
+                @if (cambio.encabezado) {
+                  <tr [class.comparador__grupo]="cambio.nivel === 'grupo'" [class.comparador__regla]="cambio.nivel === 'regla'"><th colspan="3" scope="rowgroup">{{ cambio.encabezado }}</th></tr>
+                } @else {
+                <tr><th scope="row">{{ nombreCampo(cambio.campo) }}</th>
+                  <td [class.comparador__valor-anterior]="!valoresIguales(cambio.anterior, cambio.posterior) && hayValor(cambio.anterior)" [class.comparador__valor-igual]="valoresIguales(cambio.anterior, cambio.posterior)">
+                    <span class="comparador__sr">{{ valoresIguales(cambio.anterior, cambio.posterior) ? 'Sin cambios. ' : 'Valor anterior. ' }}</span>
+                    @if (cambio.reglaAnterior === null) { <span class="comparador__sin-valor">Sin regla</span> }
+                    @else if (!detalle.anterior) { <span class="comparador__sin-valor">No existe</span> }
+                    @else if (cambio.reglaAnterior) { <div class="comparador__valor-texto">{{ valorRegla(cambio.anterior, cambio.campo, cambio.reglaAnterior) }}</div> }
+                    @else {
+                    @if (cambio.campo.endsWith('documentoComunActividad')) {
+                      @for (item of comoLista(cambio.anterior); track $index) { <div>{{ nombreDocumento(item['doc_comun_id']) }}</div> } @empty { <span>Sin formulario</span> }
+                    } @else if (cambio.campo.endsWith('metadatosDisponibles')) {
+                      @for (item of comoLista(cambio.anterior); track $index) { <div [class.comparador__eliminado]="!metadatoEnLista(item, cambio.posterior)">{{ nombreMetadato(item) }} @if (!metadatoEnLista(item, cambio.posterior)) { · Quitado }</div> } @empty { <span>Sin metadatos</span> }
+                    } @else { <div class="comparador__valor-texto">{{ formatearValor(cambio.anterior, cambio.campo) }}</div> }
+                    }
+                  </td>
+                  <td [class.comparador__valor-posterior]="!valoresIguales(cambio.anterior, cambio.posterior) && hayValor(cambio.posterior)" [class.comparador__valor-igual]="valoresIguales(cambio.anterior, cambio.posterior)">
+                    <span class="comparador__sr">{{ valoresIguales(cambio.anterior, cambio.posterior) ? 'Sin cambios. ' : 'Valor posterior. ' }}</span>
+                    @if (cambio.reglaPosterior === null) { <span class="comparador__sin-valor">Sin regla</span> }
+                    @else if (!detalle.posterior) { <span class="comparador__sin-valor">No existe</span> }
+                    @else if (cambio.reglaPosterior) { <div class="comparador__valor-texto">{{ valorRegla(cambio.posterior, cambio.campo, cambio.reglaPosterior) }}</div> }
+                    @else {
+                    @if (cambio.campo.endsWith('documentoComunActividad')) {
+                      @for (item of comoLista(cambio.posterior); track $index) { <div>{{ nombreDocumento(item['doc_comun_id']) }}</div> } @empty { <span>Sin formulario</span> }
+                    } @else if (cambio.campo.endsWith('metadatosDisponibles')) {
+                      @for (item of comoLista(cambio.posterior); track $index) { <div [class.comparador__agregado]="!metadatoEnLista(item, cambio.anterior)">{{ nombreMetadato(item) }} @if (!metadatoEnLista(item, cambio.anterior)) { · Agregado }</div> } @empty { <span>Sin metadatos</span> }
+                    } @else { <div class="comparador__valor-texto">{{ formatearValor(cambio.posterior, cambio.campo) }}</div> }
+                    }
+                  </td>
+                </tr>
+                }
+              }
+              </tbody>
+            </table></div>
+          } @else { <p class="comparador__vacio">Selecciona una diferencia para ver sus detalles.</p> }
+        </section>
+      </div>
+    }
+  </ng-container>
+</nz-modal>
+<ng-template #pieComparador>
+  <div class="comparador__pie">
+    <button nz-button type="button" (click)="alternarPantallaCompleta()">{{ pantallaCompleta() ? 'Salir de pantalla completa' : 'Ver en pantalla completa' }}</button>
+    <button nz-button type="button" (click)="cerrar()">Cerrar</button>
+  </div>
+</ng-template>

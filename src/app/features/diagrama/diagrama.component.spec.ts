@@ -26,6 +26,7 @@ import { buildDefaultTransicionConfig } from './models/transicion-config.model';
 const DIAGRAMA_SERVICE_SPY = jasmine.createSpyObj<DiagramaService>('DiagramaService', [
   'obtenerProcesosEjecucion',
   'obtenerProcesos',
+  'obtenerVersionesProceso',
   'obtenerRoles',
   'obtenerGrupos',
   'getFamiliasProceso',
@@ -40,6 +41,7 @@ const DIAGRAMA_SERVICE_SPY = jasmine.createSpyObj<DiagramaService>('DiagramaServ
   'obtenerTareasProceso',
   'obtenerXmlPathPorIdProceso',
   'crearProceso',
+  'editarProceso',
 ]);
 
 const BPMN_ADAPTER_SPY = jasmine.createSpyObj<BpmnAdapterService>('BpmnAdapterService', [
@@ -82,6 +84,8 @@ describe('DiagramaComponent', () => {
     // Contador limpio por test: los asserts de creación no arrastran llamadas previas.
     DIAGRAMA_SERVICE_SPY.crearProceso.calls.reset();
     DIAGRAMA_SERVICE_SPY.crearProceso.and.returnValue(of({ processId: 1309 }));
+    DIAGRAMA_SERVICE_SPY.editarProceso.calls.reset();
+    DIAGRAMA_SERVICE_SPY.editarProceso.and.returnValue(of({ processId: 1309 }));
     BPMN_ADAPTER_SPY.preloadLibrary.and.returnValue(Promise.resolve());
 
     await TestBed.configureTestingModule({
@@ -103,6 +107,98 @@ describe('DiagramaComponent', () => {
 
     expect(html.textContent).toContain('Procesos en Ejecución');
     expect(html.textContent).toContain('Procesos');
+  });
+
+  it('consulta tareas y documentos de la versión seleccionada', () => {
+    const fixture = TestBed.createComponent(DiagramaComponent);
+    const component = fixture.componentInstance as any;
+    DIAGRAMA_SERVICE_SPY.obtenerVersionesProceso.and.returnValue(of([
+      { process_id: 12, version: 2, xml: '<process-definition />' },
+      { process_id: 8, version: 1, xml: '<process-definition name="anterior" />' },
+    ]));
+    component.onAbrirVersiones({ id_proceso: 12, nombre_proceso: 'Proceso' });
+    component.onSeleccionVersion(8);
+    expect(DIAGRAMA_SERVICE_SPY.obtenerTareasProceso).toHaveBeenCalledWith(8);
+    expect(DIAGRAMA_SERVICE_SPY.obtenerDocumentosComunProcesoSegunProcessId).toHaveBeenCalledWith(8);
+    expect(component.procesoDiagramaXmlBase()).toContain('anterior');
+    component.onCerrarDiagramaAsociadoModal();
+    expect(component.historialVisible()).toBeFalse();
+  });
+
+  it('permite consultar los detalles de un mensaje histórico sin guardar cambios', () => {
+    const fixture = TestBed.createComponent(DiagramaComponent);
+    const component = fixture.componentInstance as any;
+    component.historialVisible.set(true);
+    component.mensajeElementoForm.controls.asunto.setValue('Asunto histórico');
+    const anterior = component.mensajeElementoForm.getRawValue();
+    DIAGRAMA_SERVICE_SPY.editarProceso.calls.reset();
+
+    component.abrirSubModalDestinatarios('cc');
+    expect(component.mensajeSubModal()).toBe('destinatarios');
+    expect(component.mensajeSubModalTarget()).toBe('cc');
+    component.cerrarMensajeSubModal();
+    component.abrirSubModalContenido();
+    expect(component.mensajeSubModal()).toBe('contenido');
+    component.cerrarMensajeSubModal();
+
+    expect(component.mensajeElementoForm.getRawValue()).toEqual(anterior);
+    expect(DIAGRAMA_SERVICE_SPY.editarProceso).not.toHaveBeenCalled();
+  });
+
+  it('muestra la subventana histórica con contenido inerte y opción de cerrar', async () => {
+    const fixture = TestBed.createComponent(DiagramaComponent);
+    const component = fixture.componentInstance as any;
+    component.historialVisible.set(true);
+    component.mensajeElementoForm.controls.asunto.setValue('Asunto histórico');
+    component.abrirSubModalAsunto();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const contenido = document.querySelector('.diagrama__consulta-submodal');
+    expect(contenido?.hasAttribute('inert')).toBeTrue();
+    expect((contenido?.querySelector('textarea') as HTMLTextAreaElement)?.value).toBe('Asunto histórico');
+    const modal = contenido?.closest('.ant-modal-content');
+    expect(modal?.textContent).toContain('Cerrar');
+    expect(modal?.textContent).not.toContain('Cancelar');
+    fixture.destroy();
+  });
+
+  it('destaca accesos de consulta y deshabilita el formulario en el historial', async () => {
+    const fixture = TestBed.createComponent(DiagramaComponent);
+    const component = fixture.componentInstance as any;
+    component.isDesktop.set(true);
+    component.historialVisible.set(true);
+    component.historialSeleccion.set(12);
+    component.procesoDiagramaMontadoVisible.set(true);
+    component.procesoDiagramModalVisible.set(true);
+    component.diagramaElementoSeleccionado.set({ id: 'mensaje-1', kind: 'mensaje', nombre: 'Mensaje', label: 'Mensaje' });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const panel = document.querySelector('.diagrama__editor-panel');
+    const consulta = panel?.querySelector('.diagrama__consulta-acciones');
+    const boton = Array.from(consulta?.querySelectorAll('button') ?? []).find((item) => item.textContent?.includes('Ver Para'));
+    expect(consulta?.textContent).toContain('Solo lectura');
+    expect(boton?.disabled).toBeFalse();
+    expect((panel?.querySelector('fieldset') as HTMLFieldSetElement)?.disabled).toBeTrue();
+    boton?.click();
+    expect(component.mensajeSubModal()).toBe('destinatarios');
+    fixture.destroy();
+  });
+
+  it('mantiene identificadores de metadatos históricos ausentes del catálogo', () => {
+    const fixture = TestBed.createComponent(DiagramaComponent);
+    const component = fixture.componentInstance as any;
+    component.historialVisible.set(true);
+    component.formulariosProceso.set([{ id: 'fp-1', idFormulario: 22, nombre: 'Formulario', visibilidad: 'privado' }]);
+    component.formularioSeleccionadoId.set('fp-1');
+    component.metadatosTrabajo.set(['bloque-42']);
+
+    const opciones = component.metadatosFormularioPorBloque().flatMap((grupo: any) => grupo.opciones);
+    expect(opciones.some((opcion: any) => opcion.value === 'bloque-42' && opcion.label === 'Metadato ID bloque-42')).toBeTrue();
+    expect(component.opcionHistoricaFaltante([{ value: '10' }], '11')).toBeTrue();
   });
 
   it('requests server-side data with translated page index', () => {
@@ -672,6 +768,25 @@ describe('DiagramaComponent', () => {
       expect(component.procesoModalVisible()).toBeFalse();
     });
 
+    it('muestra el resultado exitoso al validar un diagrama sin observaciones', () => {
+      const fixture = TestBed.createComponent(DiagramaComponent);
+      fixture.detectChanges();
+      const component = fixture.componentInstance as any;
+
+      component.onAbrirCrearProcesoModal();
+      component.onAbrirDiagramaAsociadoModal();
+      instalarPreview(component, SNAPSHOT_VALIDO);
+
+      component.validarDiagramaAsociado();
+      fixture.detectChanges();
+
+      expect(component.validacionDiagrama()).toEqual([]);
+      expect(component.validacionDiagramaRealizada()).toBeTrue();
+      expect(document.body.textContent).toContain(
+        'El diagrama está correctamente configurado.',
+      );
+    });
+
     it('editar el diagrama y abrir una nueva sesión limpian el estado inválido', async () => {
       const fixture = TestBed.createComponent(DiagramaComponent);
       fixture.detectChanges();
@@ -836,6 +951,33 @@ describe('DiagramaComponent', () => {
       expect(DIAGRAMA_SERVICE_SPY.crearProceso).toHaveBeenCalledTimes(1);
       expect(DIAGRAMA_SERVICE_SPY.obtenerProcesos).toHaveBeenCalled();
       expect(component.procesoModalVisible()).toBeFalse();
+    });
+
+    it('edita el proceso via POST con el processId dentro de proceso y recarga el listado', async () => {
+      const fixture = TestBed.createComponent(DiagramaComponent);
+      fixture.detectChanges();
+      const component = fixture.componentInstance as any;
+      const recargasAntes = DIAGRAMA_SERVICE_SPY.obtenerProcesos.calls.count();
+
+      component.onAbrirCrearProcesoModal();
+      component.procesoModalMode.set('edit');
+      component.procesoEditId.set(1309);
+      instalarPreview(component);
+      component.mecanismosMap.set({ m1: MECANISMO_POR_DEFECTO });
+      prepararFormulario(component, 'm1');
+
+      await component.onGuardarProcesoModal();
+
+      expect(DIAGRAMA_SERVICE_SPY.editarProceso).toHaveBeenCalledTimes(1);
+      expect(DIAGRAMA_SERVICE_SPY.editarProceso).toHaveBeenCalledWith(
+        1309,
+        jasmine.objectContaining({
+          proceso: jasmine.objectContaining({ processId: 1309 }),
+        }),
+      );
+      expect(DIAGRAMA_SERVICE_SPY.obtenerProcesos.calls.count()).toBe(recargasAntes + 1);
+      expect(component.procesoModalVisible()).toBeFalse();
+      expect(component.procesoGuardando()).toBeFalse();
     });
 
     it('el fallo del POST deja el modal abierto con la alerta de error', async () => {
